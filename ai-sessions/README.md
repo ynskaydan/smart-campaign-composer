@@ -38,3 +38,25 @@ How it went:
   When Claude applied lease_version, it found that a reaper release did not change the
   version. I chose one rule for all cases: lease_version increments on every
   ownership change.
+
+
+## 02-structure-and-claude-md.txt
+
+I set up the context and guardrails for the agent before any code.
+
+- **CLAUDE.md first draft.** Claude wrote it from DECISIONS.md. It guessed the
+  folder layout because the structure was not decided yet. It marked the
+  guesses clearly. It also opened a worktree for a simple doc task. I moved
+  the work to main and set a rule: simple tasks run on main.
+- **Guardrails.** settings.json (deny .env, rm -rf, git push), a gofmt + go vet
+  hook, and a read-only security-reviewer subagent. Claude tested the hook
+  and listed the limits of the deny rules.
+- **The skipped step.** I noticed that the folder structure was never a
+  decision. I gave my planned layout. Claude compared it with its guess and
+  found 7 gaps: where sqlc output goes, what "pure" means when a package
+  calls the LLM, a conflict between one shared LLMClient and consumer-defined
+  interfaces, and more.
+- **Approval transaction.** Claude gave 3 options. I chose B: campaign opens
+  the transaction, delivery writes its own rows. One audience function serves
+  both the preview count and the fan-out.
+- Result: D-11 in DECISIONS.md, CLAUDE.md aligned with it.
