@@ -106,6 +106,12 @@ Known traps:
 - `anthropic-sdk-go` is pinned at v2.15.0. Do not upgrade without the owner.
 - Verify SDK types and API behavior in the SDK source or live docs. Do not trust memory. Add new findings to the `## Verification log` table at the end of `DECISIONS.md`.
 
+## Before a commit
+
+- A commit that changes code: run `make test`. Then run the `security-reviewer` agent on the diff. Show the report to the owner.
+- No commit with a BLOCK finding.
+- A docs-only commit skips the review.
+
 ## Doc standard
 
 - Docs, code comments and commit messages: ASD-STE100 Simplified Technical English.
