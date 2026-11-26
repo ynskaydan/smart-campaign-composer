@@ -5,13 +5,11 @@ Read the related D-xx entry before you change a design. Do not change a decision
 
 ## Commands
 
-TODO: no code exists yet. Update this section when each command exists.
-
-- `docker compose up` — full stack: db, migrate, seed, api, worker, mock provider, web. (TODO)
-- `make test` — unit tests + PostgreSQL tests (`tests/integration/`). Runs inside Docker. Mock LLM. No API key. (TODO)
+- `docker compose up` — full stack: db, migrate, seed, api, worker, mock provider, web. No `.env` needed.
+- `make test` — Go tests (unit + PostgreSQL, `campaign_test` database) and web tests (Vitest). Runs inside Docker. Mock LLM. No API key.
 - `make test-api` — real Claude API tests only (schema accepted, `text_delta` stream). Build tag. Needs `ANTHROPIC_API_KEY`. (TODO)
-- `make generate` — run `sqlc generate`. (TODO)
-- `make migrate` — run app goose migrations through the `migrate` compose service. (TODO)
+- `make generate` — run `sqlc generate` (Docker). Fails while `db/queries/` is empty.
+- `make migrate` — run app goose migrations through the `migrate` compose service.
 - `make lint` — (TODO) Tools not decided. Ask the owner.
 
 ## Folder map (D-11)

@@ -33,6 +33,7 @@ The worker, rate limiter and live dashboard need concurrency and streaming.
 - Model: from `ANTHROPIC_MODEL`. Default: `claude-sonnet-5-5`. `.env.example` contains both `ANTHROPIC_API_KEY` and `ANTHROPIC_MODEL`.
 - `ANTHROPIC_MODEL` is checked against an allowlist: `claude-sonnet-5-5`, `claude-opus-5-5`. Any other value fails at startup.
 - Frontend: Vue 3 + Vite + TypeScript + Pinia. Tests: Vitest.
+- npm dependencies are resolved with a 14-day cooldown (`npm install --before=<date>`). `package-lock.json` pins them.
 - Live updates: SSE.
 
 ### Why

@@ -1,0 +1,160 @@
+# Full stack. `docker compose up` needs no .env (D-01: no key → mock LLM).
+# Credentials here are for local development only.
+
+x-db-env: &db-env
+  POSTGRES_USER: ${POSTGRES_USER:-postgres}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+
+x-backend-build: &backend-build
+  context: ./backend
+  dockerfile: Dockerfile
+  target: runtime
+
+x-app-db-url: &app-db-url postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@db:5432/campaign?sslmode=disable
+x-test-db-url: &test-db-url postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@db:5432/campaign_test?sslmode=disable
+
+x-after-setup: &after-setup
+  migrate:
+    condition: service_completed_successfully
+  seed:
+    condition: service_completed_successfully
+
+services:
+  db:
+    image: postgres:18.7-alpine
+    environment:
+      <<: *db-env
+      POSTGRES_DB: campaign
+    volumes:
+      - db-data:/var/lib/postgresql
+      - ./docker/postgres-init:/docker-entrypoint-initdb.d:ro
+    # No host port: avoids a clash with a local PostgreSQL. Use `docker compose exec db psql`.
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d campaign"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # Runs once and exits (D-09).
+  migrate:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.migrate
+    environment:
+      GOOSE_DBSTRING: *app-db-url
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # Runs once and exits.
+  seed:
+    build:
+      <<: *backend-build
+      args:
+        CMD: seed
+    environment:
+      DATABASE_URL: *app-db-url
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  api:
+    build:
+      <<: *backend-build
+      args:
+        CMD: api
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: *app-db-url
+    ports:
+      - "8080:8080"
+    depends_on: *after-setup
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:8080/healthz"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  worker:
+    build:
+      <<: *backend-build
+      args:
+        CMD: worker
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: *app-db-url
+    depends_on: *after-setup
+    # 10 s drain + lease release (D-09).
+    stop_grace_period: 15s
+
+  # Own database, own migrations at startup (D-07, D-11).
+  mockprovider:
+    build:
+      <<: *backend-build
+      args:
+        CMD: mockprovider
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@db:5432/mockprovider?sslmode=disable
+    ports:
+      - "8081:8081"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:8081/healthz"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  web:
+    build:
+      context: ./web
+      target: dev
+    ports:
+      - "5173:5173"
+    depends_on:
+      api:
+        condition: service_healthy
+
+  # ---- Test profile. `make test` runs these. `docker compose up` does not. ----
+
+  migrate-test:
+    profiles: [test]
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.migrate
+    environment:
+      GOOSE_DBSTRING: *test-db-url
+    depends_on:
+      db:
+        condition: service_healthy
+
+  test-go:
+    profiles: [test]
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      target: build
+    command: ["go", "test", "./..."]
+    environment:
+      # Only the test database. No variable points to the dev database.
+      TEST_DATABASE_URL: *test-db-url
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate-test:
+        condition: service_completed_successfully
+
+  test-web:
+    profiles: [test]
+    build:
+      context: ./web
+      target: deps
+    command: ["npm", "run", "test:unit", "--", "--run"]
+
+volumes:
+  db-data:

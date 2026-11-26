@@ -5,3 +5,8 @@ Thumbs.db
 .vscode/
 # Claude Code personal settings
 .claude/settings.local.json
+# Secrets
+.env
+# Web
+web/node_modules/
+web/dist/
