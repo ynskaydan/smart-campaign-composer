@@ -5,8 +5,8 @@ Read the related D-xx entry before you change a design. Do not change a decision
 
 ## Commands
 
-- `docker compose up` — full stack: db, migrate, seed, api, worker, mock provider, web. No `.env` needed.
-- `make test` — Go tests (unit + PostgreSQL, `campaign_test` database) and web tests (Vitest). Runs inside Docker. Mock LLM. No API key.
+- `docker compose up` — full stack: db, migrate, seed, api, worker, mock provider, frontend. No `.env` needed.
+- `make test` — Go tests (unit + PostgreSQL, `campaign_test` database) and frontend tests (Vitest). Runs inside Docker. Mock LLM. No API key.
 - `make test-api` — real Claude API tests only (schema accepted, `text_delta` stream). Build tag. Needs `ANTHROPIC_API_KEY`. (TODO)
 - `make generate` — run `sqlc generate` (Docker). Fails while `db/queries/` is empty.
 - `make migrate` — run app goose migrations through the `migrate` compose service.
@@ -14,7 +14,7 @@ Read the related D-xx entry before you change a design. Do not change a decision
 
 ## Folder map (D-11)
 
-- `backend/` — one Go module. `web/` — Vue 3 + Vite + TS + Pinia.
+- `backend/` — one Go module. `frontend/` — Vue 3 + Vite + TS + Pinia.
 - `cmd/{api,worker,mockprovider,seed}` — entry points. No `cmd/migrate`.
 - `internal/segment` — rule schema, validator, WHERE fragment + args, rule text from tree. Pure.
 - `internal/content` — `Generator` interface, repair loop, fact and length checks. Pure.

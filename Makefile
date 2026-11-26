@@ -1,4 +1,4 @@
-.PHONY: up down test test-go test-web migrate generate test-api lint
+.PHONY: up down test test-go test-frontend migrate generate test-api lint
 
 COMPOSE := docker compose
 SQLC_IMAGE := sqlc/sqlc:1.31.1
@@ -9,14 +9,14 @@ up:
 down:
 	$(COMPOSE) down
 
-# Unit tests + PostgreSQL tests (campaign_test database) + web tests. All in Docker.
-test: test-go test-web
+# Unit tests + PostgreSQL tests (campaign_test database) + frontend tests. All in Docker.
+test: test-go test-frontend
 
 test-go:
 	$(COMPOSE) --profile test run --rm --build test-go
 
-test-web:
-	$(COMPOSE) --profile test run --rm --build test-web
+test-frontend:
+	$(COMPOSE) --profile test run --rm --build test-frontend
 
 migrate:
 	$(COMPOSE) run --rm --build migrate

@@ -109,9 +109,9 @@ services:
       timeout: 3s
       retries: 30
 
-  web:
+  frontend:
     build:
-      context: ./web
+      context: ./frontend
       target: dev
     ports:
       - "5173:5173"
@@ -148,10 +148,10 @@ services:
       migrate-test:
         condition: service_completed_successfully
 
-  test-web:
+  test-frontend:
     profiles: [test]
     build:
-      context: ./web
+      context: ./frontend
       target: deps
     command: ["npm", "run", "test:unit", "--", "--run"]
 

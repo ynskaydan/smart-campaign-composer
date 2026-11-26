@@ -562,8 +562,9 @@ backend/                 one Go module
             httpapi,mockprovider,metrics,platform,store}
   db/{migrations,queries,sqlc.yaml}
   tests/integration/
-web/                     Vue 3 + Vite + TypeScript + Pinia
+frontend/                Vue 3 + Vite + TypeScript + Pinia
 ```
+- The frontend folder is `frontend/`, not `web/`. The name pairs with `backend/`.
 - Migrations: `goose` in the `migrate` compose service. There is no `cmd/migrate`.
 - sqlc input: `db/queries/`. sqlc output: `internal/store/`. Generated code.
 - Test data is in the package that uses it, for example `internal/llm/testdata/`.
