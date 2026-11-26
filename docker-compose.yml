@@ -99,8 +99,7 @@ services:
         CMD: mockprovider
     environment:
       DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@db:5432/mockprovider?sslmode=disable
-    ports:
-      - "8081:8081"
+    # No host port. The app calls it at http://mockprovider:8081 on the compose network.
     depends_on:
       db:
         condition: service_healthy
