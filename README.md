@@ -1,5 +1,42 @@
 # Smart Campaign Composer
 
+A marketer writes a campaign brief. Claude suggests the audience and the SMS and email text. A human approves. The system sends the messages to a mock provider and shows delivery live.
+
+Status: skeleton. The services start, but they do not have features yet.
+
+## Requirements
+
+- Docker with Docker Compose v2.24 or later.
+- Make.
+
+## Quick start
+
+```sh
+docker compose up --build
+```
+
+- API: http://localhost:8080/healthz
+- Frontend: http://localhost:5173
+
+No `.env` is necessary. Without an API key, the app will use a mock LLM. When the LLM features exist, copy `.env.example` to `.env` and set `ANTHROPIC_API_KEY` to use the real Claude API.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `make test` | Go and frontend tests, in Docker |
+| `make vuln` | Go vulnerability check (govulncheck) |
+| `make secrets` | Secret scan of the git history (gitleaks) |
+| `make audit` | npm audit, fails on high or critical |
+| `make migrate` | App database migrations (goose) |
+| `make down` | Stop the stack |
+
+## Docs
+
+- `docs/case.md`: case brief (Turkish).
+- `DECISIONS.md`: design decisions D-01 … D-11.
+- `CLAUDE.md`: rules for AI-assisted work in this repo.
+
 ## Known limitations
 
 - `npm audit` reports 5 moderate findings in dev/test dependencies only (`@vue/test-utils` → js-beautify → editorconfig → glob GHSA-3g3m-2fjr-6pw4, minimatch GHSA-g3hv-75wg-m249).

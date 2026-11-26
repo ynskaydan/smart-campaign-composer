@@ -60,3 +60,27 @@ I set up the context and guardrails for the agent before any code.
   the transaction, delivery writes its own rows. One audience function serves
   both the preview count and the fan-out.
 - Result: D-11 in DECISIONS.md, CLAUDE.md aligned with it.
+
+## 03-skeleton.txt
+
+I asked for a plan first. It had a conflict: "no commits" and a fresh clone
+check. A clone only gets committed files, so the check would test the old
+docs-only commit. I fixed the order: commit on a branch, then clone it. I also
+asked to wire the Go tests to a separate test database now.
+
+- Claude used the official generators (create-vue, go mod init, sqlc init,
+  goose create) in pinned containers. It proposed a 14-day cooldown for npm
+  packages. I accepted it and removed vite-plugin-vue-devtools.
+- The rm -rf deny rule from session 02 blocked a command. Claude changed the
+  command instead of working around the rule.
+- I renamed web/ to frontend/ after I checked how other Go + Vue repos name
+  it: backend/ pairs with frontend/.
+- Claude committed without a security review. I added a rule: every code
+  commit gets make test and the security-reviewer first.
+- I tested the reviewer with 5 planted violations on a throwaway branch.
+  It caught all 5. gitleaks missed a fake key with the wrong format and
+  caught one with the real format. They cover different cases.
+- The reviewer then found 4 warnings in the real diff. I marked 3 as true
+  and fixed them. I marked 1 as a false positive (local-only default
+  password) and changed the checklist so it does not flag it again.
+- CI runs make test, govulncheck, gitleaks and npm audit. It is green.

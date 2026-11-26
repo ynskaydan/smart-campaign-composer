@@ -1,0 +1,2500 @@
+▗ ▗   ▖ ▖  Claude Code v2.1.332
+           Opus 5.5 · Claude Team
+ ▘▘   ▝▝   ~/Desktop/workspace/smart-campaign-composer
+
+
+❯ /plan let's set up the skeleton, based on CLAUDE.md and decision of           
+structure.                                                                      
+what i want:                                                                    
+- docker compose with all services: postgres, migrate (goose), seed, api,       
+  worker, mockprovider, web. they can be mostly empty for now.                  
+- migrate and seed run once and exit. other services wait for them with         
+  service_completed_successfully. worker gets stop_grace_period 15s.            
+- Makefile. make test runs inside docker and passes with one simple test.       
+- api has a /healthz endpoint.                                                  
+- .env.example with ANTHROPIC_API_KEY and ANTHROPIC_MODEL.                      
+- a github actions workflow that runs make test.                                
+                                                                                
+use the official generators where they exist (npm create vite for web,          
+go mod init, sqlc init). don't hand-write boilerplate a tool can generate.      
+pin go and node versions. for every dependency tell me the version and          
+ask before adding it.                                                           
+                                                                                
+goal: fresh clone, then docker compose up and make test work with no            
+extra step. show me the plan first, don't write code yet.                       
+  ⎿  Turned on plan mode
+
+  Searched for 1 pattern, ran 4 shell commands · 2 failed (ctrl+o to expand)
+
+⏺ Status: versions are checked. Two design questions remain before I write the
+  plan.
+
+⏺ Answered Claude's questions:
+  ⎿  · Web generator: `npm create vite` (template vue-ts) gives no Pinia and no 
+     Vitest. D-01 needs both. `npm create vue@latest` (create-vue 3.24.0, 
+     official Vue scaffolder) can add TS + Pinia + Vitest with flags. Which 
+     generator? → create-vue (Recommended)
+     · Scope of `make test` in this skeleton: Go only, or Go + web (Vitest)? → 
+     Go + web (Recommended)
+     · Postgres major version for the `db` service? → 18-alpine (Recommended)
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+⏺ Now I write the plan.
+
+⏺ Updated plan
+  ⎿  /plan to preview
+  ⎿  Rejected Claude's plan:
+     ╭─────────────────────────────────────────────────────────────────────────╮
+     │ Plan: project skeleton (compose, Makefile, CI)                          │
+     │                                                                         │
+     │ Context                                                                 │
+     │                                                                         │
+     │ The repo has docs only (CLAUDE.md, DECISIONS.md D-01…D-11). No code.    │
+     │ Goal: fresh clone → docker compose up and make test work with no extra  │
+     │ step.                                                                   │
+     │ Services are mostly empty. Layout follows D-11. Compose rules follow    │
+     │ D-09.                                                                   │
+     │                                                                         │
+     │ Owner answers (already given)                                           │
+     │                                                                         │
+     │ - Web generator: create-vue (gives TS + Pinia + Vitest). Vite stays the │
+     │   build tool.                                                           │
+     │ - make test runs Go tests and web tests.                                │
+     │ - Postgres: 18.                                                         │
+     │                                                                         │
+     │ Versions (checked 2026-11-26)                                           │
+     │                                                                         │
+     │ Sources: go.dev/dl, nodejs.org/dist/index.json, proxy.golang.org,       │
+     │ registry.npmjs.org, hub.docker.com, GitHub releases API.                │
+     │                                                                         │
+     │ ┌───────────────────────────┬───────────┬────────────┬────────────┐     │
+     │ │           Item            │  Version  │  Release   │    Note    │     │
+     │ ├───────────────────────────┼───────────┼────────────┼────────────┤     │
+     │ │ Go (image                 │           │ 1.27 line, │ go.mod     │     │
+     │ │ golang:1.27.4-alpine3.24) │ 1.27.4    │  current   │ gets go    │     │
+     │ │                           │           │ stable     │ 1.27.4     │     │
+     │ ├───────────────────────────┼───────────┼────────────┼────────────┤     │
+     │ │ Node (image               │ 26.13.1   │            │ .nvmrc +   │     │
+     │ │ node:26.13.1-alpine3.24)  │ LTS       │ 2026-11-10 │ engines    │     │
+     │ │                           │ "Lithium" │            │            │     │
+     │ ├───────────────────────────┼───────────┼────────────┼────────────┤     │
+     │ │ Postgres (image           │ 18.7      │ image      │            │     │
+     │ │ postgres:18.7-alpine)     │           │ 2026-11-21 │            │     │
+     │ ├───────────────────────────┼───────────┼────────────┼────────────┤     │
+     │ │ Runtime base alpine       │ 3.24      │            │ for Go     │     │
+     │ │                           │           │            │ binaries   │     │
+     │ ├───────────────────────────┼───────────┼────────────┼────────────┤     │
+     │ │                           │           │            │ v3.30.2 is │     │
+     │ │ goose CLI (go install in  │ v3.30.1   │ 2026-11-12 │  1 day     │     │
+     │ │ migrate image)            │           │            │ old. I     │     │
+     │ │                           │           │            │ skip it.   │     │
+     │ ├───────────────────────────┼───────────┼────────────┼────────────┤     │
+     │ │                           │           │            │ tool only, │     │
+     │ │ sqlc (image               │ 1.31.1    │ 2026-04-22 │  not a     │     │
+     │ │ sqlc/sqlc:1.31.1)         │           │            │ module     │     │
+     │ │                           │           │            │ dependency │     │
+     │ ├───────────────────────────┼───────────┼────────────┼────────────┤     │
+     │ │ create-vue (generator)    │ 3.24.0    │            │ one-time   │     │
+     │ │                           │           │            │ run        │     │
+     │ ├───────────────────────────┼───────────┼────────────┼────────────┤     │
+     │ │                           │           │            │ pinned by  │     │
+     │ │ actions/checkout          │ v7.0.1    │ 2026-07-20 │ commit SHA │     │
+     │ │                           │           │            │  in        │     │
+     │ │                           │           │            │ workflow   │     │
+     │ └───────────────────────────┴───────────┴────────────┴────────────┘     │
+     │                                                                         │
+     │ npm packages that create-vue writes into web/package.json (vue, vite,   │
+     │ pinia, vitest, typescript, vue-tsc, @vue/test-utils, jsdom, ...):       │
+     │ I run the generator first, then show you the exact list and versions. I │
+     │ do not run npm install before you approve.                              │
+     │                                                                         │
+     │ Go module dependencies in this step: none. api, worker, mockprovider,   │
+     │ seed use only the stdlib.                                               │
+     │ chi (v5.5.0) and pgx (v5.13.0) come later, when the first route / first │
+     │ query needs them. I ask then.                                           │
+     │                                                                         │
+     │ Generators (all run inside pinned containers; local Go 1.23 and Node 24 │
+     │ are not used)                                                           │
+     │                                                                         │
+     │ 1. go mod init github.com/ynskaydan/smart-campaign-composer/backend —   │
+     │    in golang:1.27.4-alpine3.24, workdir backend/.                       │
+     │ 2. sqlc init — in sqlc/sqlc:1.31.1, workdir backend/db/. Then set:      │
+     │    engine postgresql, schema migrations/, queries queries/, out         │
+     │    ../internal/store.                                                   │
+     │ 3. goose -dir db/migrations create init sql — in the migrate image.     │
+     │    Gives the first (no-op) migration, so goose up has a file.           │
+     │ 4. npm create vue@3.24.0 -- web --ts --pinia --vitest — in              │
+     │    node:26.13.1-alpine3.24. Then npm install (after your approval) to   │
+     │    write package-lock.json.                                             │
+     │                                                                         │
+     │ Files to create                                                         │
+     │                                                                         │
+     │ Root:                                                                   │
+     │ - docker-compose.yml                                                    │
+     │ - Makefile                                                              │
+     │ - .env.example — ANTHROPIC_API_KEY= and                                 │
+     │   ANTHROPIC_MODEL=claude-sonnet-5-5.                                    │
+     │ - .github/workflows/test.yml                                            │
+     │ - docker/postgres-init/01-mockprovider-db.sql — CREATE DATABASE         │
+     │   mockprovider; (D-07: own database, same instance).                    │
+     │ - .gitignore — add .env, web/node_modules/, web/dist/.                  │
+     │                                                                         │
+     │ Backend (backend/):                                                     │
+     │ - Dockerfile — stages: build (go mod download + source + go build       │
+     │   ./cmd/$CMD), runtime (alpine 3.24 + binary). One file, CMD build arg  │
+     │   for api / worker / mockprovider / seed.                               │
+     │ - Dockerfile.migrate — go install goose@v3.30.1, copy db/migrations/.   │
+     │   Entry: goose up with GOOSE_DRIVER=postgres, GOOSE_DBSTRING,           │
+     │   GOOSE_MIGRATION_DIR.                                                  │
+     │ - .dockerignore                                                         │
+     │ - cmd/api/main.go — HTTP server on :8080. Uses httpapi.NewRouter().     │
+     │   Graceful stop on SIGTERM.                                             │
+     │ - internal/httpapi/router.go — net/http ServeMux, GET /healthz → 200    │
+     │   ok. Handlers only here (CLAUDE.md rule).                              │
+     │ - internal/httpapi/router_test.go — the one Go test: httptest on        │
+     │   /healthz.                                                             │
+     │ - cmd/worker/main.go — log start, wait for SIGTERM/SIGINT, log stop,    │
+     │   exit 0. (Drain logic is D-09 later.)                                  │
+     │ - cmd/mockprovider/main.go — GET /healthz on :8081. No DB use yet.      │
+     │ - cmd/seed/main.go — log "seed: nothing to seed", exit 0.               │
+     │ - db/sqlc.yaml, db/migrations/<ts>_init.sql, db/queries/.gitkeep.       │
+     │                                                                         │
+     │ Web (web/): generator output, plus:                                     │
+     │ - Dockerfile — stages: deps (npm ci), dev (npm run dev -- --host        │
+     │   0.0.0.0, port 5173).                                                  │
+     │ - .dockerignore                                                         │
+     │ - Keep the generated sample Vitest test as the one web test.            │
+     │                                                                         │
+     │ docker-compose.yml shape                                                │
+     │                                                                         │
+     │ - db: postgres 18.7-alpine, healthcheck pg_isready, named volume, init  │
+     │   script mount.                                                         │
+     │ - migrate: Dockerfile.migrate, depends_on: db: service_healthy. Runs    │
+     │   once, exits.                                                          │
+     │ - seed: backend CMD=seed, depends_on: migrate:                          │
+     │   service_completed_successfully. Runs once, exits.                     │
+     │ - api: CMD=api, port 8080, depends on migrate + seed                    │
+     │   service_completed_successfully. Healthcheck wget /healthz.            │
+     │ - worker: CMD=worker, same depends_on, stop_grace_period: 15s (D-09).   │
+     │ - mockprovider: CMD=mockprovider, port 8081, depends_on: db:            │
+     │   service_healthy (own migrations later, D-11).                         │
+     │ - web: port 5173, depends_on: api: service_healthy.                     │
+     │ - env_file: {path: .env, required: false} on api and worker. Fresh      │
+     │   clone has no .env; compose still starts. No key → mock LLM later      │
+     │   (D-01).                                                               │
+     │ - Postgres credentials: ${POSTGRES_PASSWORD:-postgres} defaults. Dev    │
+     │   only.                                                                 │
+     │ - test-go and test-web services under profiles: [test]. docker compose  │
+     │   up does not start them.                                               │
+     │   - test-go: backend Dockerfile target: build, command go test ./....   │
+     │   - test-web: web Dockerfile target: deps + source, command npm run     │
+     │     test:unit -- --run.                                                 │
+     │                                                                         │
+     │ Makefile                                                                │
+     │                                                                         │
+     │ - up — docker compose up --build.                                       │
+     │ - down — docker compose down.                                           │
+     │ - test — docker compose --profile test run --rm --build test-go then    │
+     │   same for test-web. Fails on first failure.                            │
+     │ - migrate — docker compose run --rm --build migrate.                    │
+     │ - generate — sqlc generate in sqlc/sqlc:1.31.1. Note: sqlc fails with   │
+     │   zero queries. Target exists; it works after the first file in         │
+     │   db/queries/.                                                          │
+     │ - lint — stays TODO (CLAUDE.md: tools not decided).                     │
+     │ - test-api — stays TODO (needs SDK, later).                             │
+     │                                                                         │
+     │ CI (.github/workflows/test.yml)                                         │
+     │                                                                         │
+     │ - Trigger: push, pull_request.                                          │
+     │ - runs-on: ubuntu-24.04. Steps: checkout (SHA-pinned v7.0.1), make      │
+     │   test.                                                                 │
+     │ - No Go/Node setup step. All runs in Docker.                            │
+     │                                                                         │
+     │ Doc updates                                                             │
+     │                                                                         │
+     │ - CLAUDE.md ## Commands: remove TODO from docker compose up, make test, │
+     │   make migrate, make generate. Keep TODO on make test-api, make lint.   │
+     │                                                                         │
+     │ Known risks                                                             │
+     │                                                                         │
+     │ - .claude/hooks/go-check.sh runs host go vet. Host Go is 1.23.3; go.mod │
+     │   says 1.27.4. With default GOTOOLCHAIN=auto Go downloads 1.27.4 on     │
+     │   first run. If your env sets GOTOOLCHAIN=local, the hook fails. Fix:   │
+     │   upgrade host Go, or accept the download.                              │
+     │ - docker/postgres-init/ runs only on an empty volume. An old volume     │
+     │   needs docker compose down -v.                                         │
+     │ - No commits unless you ask. Branch: skeleton-project. git push is      │
+     │   denied in settings; you push to see CI.                               │
+     │                                                                         │
+     │ Verification                                                            │
+     │                                                                         │
+     │ 1. make test → both containers exit 0, 1 Go test + 1 Vitest test pass.  │
+     │ 2. Fresh clone check: git clone the working tree into the scratchpad    │
+     │    dir, then in the clone:                                              │
+     │    - docker compose up -d --build --wait (with .env absent).            │
+     │    - docker compose ps -a: migrate and seed exited 0; api, worker,      │
+     │      mockprovider, web running.                                         │
+     │    - curl -fsS localhost:8080/healthz → ok. curl -fsS                   │
+     │      localhost:8081/healthz → ok. curl -fsS localhost:5173 → HTML.      │
+     │    - docker compose exec db psql -U postgres -l lists mockprovider.     │
+     │    - docker compose stop worker → worker logs clean stop, exit 0.       │
+     │    - make test in the clone.                                            │
+     │    - docker compose down -v.                                            │
+     │ 3. CI: after you push the branch, check the workflow run with gh run    │
+     │    list.                                                                │
+     ╰─────────────────────────────────────────────────────────────────────────╯
+
+⏺ Updated plan
+  ⎿  /plan to preview
+
+⏺ Updated plan
+  ⎿  /plan to preview
+
+⏺ Updated plan
+  ⎿  /plan to preview
+
+⏺ Updated plan
+  ⎿  /plan to preview
+
+⏺ Updated plan
+  ⎿  /plan to preview
+
+⏺ Approved Claude's plan
+  ⎿  Plan saved to: ~/.claude/plans/gentle-swimming-cupcake.md · /plan to edit
+     Plan: project skeleton (compose, Makefile, CI)
+
+     Context
+
+     The repo has docs only (CLAUDE.md, DECISIONS.md D-01…D-11). No code.
+     Goal: fresh clone → docker compose up and make test work with no extra
+     step.
+     Services are mostly empty. Layout follows D-11. Compose rules follow D-09.
+
+     Owner answers (already given)
+
+     - Web generator: create-vue (gives TS + Pinia + Vitest). Vite stays the
+       build tool.
+     - make test runs Go tests and web tests.
+     - Postgres: 18.
+
+     Versions (checked 2026-11-26)
+
+     Sources: go.dev/dl, nodejs.org/dist/index.json, proxy.golang.org,
+     registry.npmjs.org, hub.docker.com, GitHub releases API.
+
+     ┌───────────────────────────┬───────────┬────────────┬─────────────┐
+     │           Item            │  Version  │  Release   │    Note     │
+     ├───────────────────────────┼───────────┼────────────┼─────────────┤
+     │ Go (image                 │           │ 1.27 line, │ go.mod gets │
+     │ golang:1.27.4-alpine3.24) │ 1.27.4    │  current   │  go 1.27.4  │
+     │                           │           │ stable     │             │
+     ├───────────────────────────┼───────────┼────────────┼─────────────┤
+     │ Node (image               │ 26.13.1   │            │ .nvmrc +    │
+     │ node:26.13.1-alpine3.24)  │ LTS       │ 2026-11-10 │ engines     │
+     │                           │ "Lithium" │            │             │
+     ├───────────────────────────┼───────────┼────────────┼─────────────┤
+     │ Postgres (image           │ 18.7      │ image      │             │
+     │ postgres:18.7-alpine)     │           │ 2026-11-21 │             │
+     ├───────────────────────────┼───────────┼────────────┼─────────────┤
+     │ Runtime base alpine       │ 3.24      │            │ for Go      │
+     │                           │           │            │ binaries    │
+     ├───────────────────────────┼───────────┼────────────┼─────────────┤
+     │ goose CLI (go install in  │           │            │ v3.30.2 is  │
+     │ migrate image)            │ v3.30.1   │ 2026-11-12 │ 1 day old.  │
+     │                           │           │            │ I skip it.  │
+     ├───────────────────────────┼───────────┼────────────┼─────────────┤
+     │                           │           │            │ tool only,  │
+     │ sqlc (image               │ 1.31.1    │ 2026-04-22 │ not a       │
+     │ sqlc/sqlc:1.31.1)         │           │            │ module      │
+     │                           │           │            │ dependency  │
+     ├───────────────────────────┼───────────┼────────────┼─────────────┤
+     │ create-vue (generator)    │ 3.24.0    │            │ one-time    │
+     │                           │           │            │ run         │
+     ├───────────────────────────┼───────────┼────────────┼─────────────┤
+     │                           │           │            │ pinned by   │
+     │ actions/checkout          │ v7.0.1    │ 2026-07-20 │ commit SHA  │
+     │                           │           │            │ in workflow │
+     └───────────────────────────┴───────────┴────────────┴─────────────┘
+
+     npm packages that create-vue writes into web/package.json (vue, vite,
+     pinia, vitest, typescript, vue-tsc, @vue/test-utils, jsdom, ...):
+     I run the generator first, then show you the exact list and versions. I do
+     not run npm install before you approve.
+
+     Go module dependencies in this step: none. api, worker, mockprovider, seed
+     use only the stdlib.
+     chi (v5.5.0) and pgx (v5.13.0) come later, when the first route / first
+     query needs them. I ask then.
+
+     Generators (all run inside pinned containers; local Go 1.23 and Node 24 are
+     not used)
+
+     1. go mod init github.com/ynskaydan/smart-campaign-composer/backend — in
+        golang:1.27.4-alpine3.24, workdir backend/.
+     2. sqlc init — in sqlc/sqlc:1.31.1, workdir backend/db/. Then set: engine
+        postgresql, schema migrations/, queries queries/, out ../internal/store.
+     3. goose -dir db/migrations create init sql — in the migrate image. Gives
+        the first (no-op) migration, so goose up has a file.
+     4. npm create vue@3.24.0 -- web --ts --pinia --vitest — in
+        node:26.13.1-alpine3.24. Then npm install (after your approval) to write
+        package-lock.json.
+
+     Files to create
+
+     Root:
+     - docker-compose.yml
+     - Makefile
+     - .env.example — ANTHROPIC_API_KEY= and ANTHROPIC_MODEL=claude-sonnet-5-5.
+     - .github/workflows/test.yml
+     - docker/postgres-init/01-mockprovider-db.sql — CREATE DATABASE 
+       mockprovider; (D-07: own database, same instance).
+     - docker/postgres-init/02-test-db.sql — CREATE DATABASE campaign_test;.
+       Tests use only this database. Dev data stays untouched.
+     - .gitignore — add .env, web/node_modules/, web/dist/.
+
+     Backend (backend/):
+     - Dockerfile — stages: build (go mod download + source + go build 
+       ./cmd/$CMD), runtime (alpine 3.24 + binary). One file, CMD build arg for
+       api / worker / mockprovider / seed.
+     - Dockerfile.migrate — go install goose@v3.30.1, copy db/migrations/.
+       Entry: goose up with GOOSE_DRIVER=postgres, GOOSE_DBSTRING,
+       GOOSE_MIGRATION_DIR.
+     - .dockerignore
+     - cmd/api/main.go — HTTP server on :8080. Uses httpapi.NewRouter().
+       Graceful stop on SIGTERM.
+     - internal/httpapi/router.go — net/http ServeMux, GET /healthz → 200 ok.
+       Handlers only here (CLAUDE.md rule).
+     - internal/httpapi/router_test.go — the one Go test: httptest on /healthz.
+     - cmd/worker/main.go — log start, wait for SIGTERM/SIGINT, log stop,
+       exit 0. (Drain logic is D-09 later.)
+     - cmd/mockprovider/main.go — GET /healthz on :8081. No DB use yet.
+     - cmd/seed/main.go — log "seed: nothing to seed", exit 0.
+     - db/sqlc.yaml, db/migrations/<ts>_init.sql, db/queries/.gitkeep.
+
+     Web (web/): generator output, plus:
+     - Dockerfile — stages: deps (npm ci), dev (npm run dev -- --host 0.0.0.0,
+       port 5173).
+     - .dockerignore
+     - Keep the generated sample Vitest test as the one web test.
+
+     docker-compose.yml shape
+
+     - db: postgres 18.7-alpine, healthcheck pg_isready, named volume, init
+       script mount.
+     - migrate: Dockerfile.migrate, depends_on: db: service_healthy. Runs once,
+       exits.
+     - seed: backend CMD=seed, depends_on: migrate: 
+       service_completed_successfully. Runs once, exits.
+     - api: CMD=api, port 8080, depends on migrate + seed
+       service_completed_successfully. Healthcheck wget /healthz.
+     - worker: CMD=worker, same depends_on, stop_grace_period: 15s (D-09).
+     - mockprovider: CMD=mockprovider, port 8081, depends_on: db: 
+       service_healthy (own migrations later, D-11).
+     - web: port 5173, depends_on: api: service_healthy.
+     - env_file: {path: .env, required: false} on api and worker. Fresh clone
+       has no .env; compose still starts. No key → mock LLM later (D-01).
+     - Postgres credentials: ${POSTGRES_PASSWORD:-postgres} defaults. Dev only.
+     - migrate-test, test-go and test-web services under profiles: [test].
+       docker compose up does not start them.
+       - migrate-test: same image as migrate, GOOSE_DBSTRING → campaign_test.
+         depends_on: db: service_healthy.
+       - test-go: backend Dockerfile target: build, command go test ./....
+         depends_on: db: service_healthy and migrate-test: 
+         service_completed_successfully. Env TEST_DATABASE_URL → campaign_test.
+         No env var points to the dev database.
+       - test-web: web Dockerfile target: deps + source, command npm run 
+         test:unit -- --run.
+
+     Makefile
+
+     - up — docker compose up --build.
+     - down — docker compose down.
+     - test — docker compose --profile test run --rm --build test-go then same
+       for test-web. Fails on first failure.
+     - migrate — docker compose run --rm --build migrate.
+     - generate — sqlc generate in sqlc/sqlc:1.31.1. Note: sqlc fails with zero
+       queries. Target exists; it works after the first file in db/queries/.
+     - lint — stays TODO (CLAUDE.md: tools not decided).
+     - test-api — stays TODO (needs SDK, later).
+
+     CI (.github/workflows/test.yml)
+
+     - Trigger: push, pull_request.
+     - runs-on: ubuntu-24.04. Steps: checkout (SHA-pinned v7.0.1), make test.
+     - No Go/Node setup step. All runs in Docker.
+
+     Doc updates
+
+     - CLAUDE.md ## Commands: remove TODO from docker compose up, make test,
+       make migrate, make generate. Keep TODO on make test-api, make lint.
+
+     Known risks
+
+     - .claude/hooks/go-check.sh runs host go vet. Owner upgrades host Go to
+       1.27 before Go files are written. Do not rely on toolchain download.
+     - docker/postgres-init/ runs only on an empty volume. An old volume needs
+       docker compose down -v.
+     - git push is denied in settings. You push to see CI.
+
+     Order of work
+
+     1. Run generators. Stop. Show the npm package list with versions. Wait for
+        approval. Then npm install.
+     2. Write the remaining files. Run make test in the working tree.
+     3. Commit the skeleton on branch skeleton-project (no Claude attribution).
+     4. Fresh clone check (below). Fix → new commit → clone again until it
+        passes.
+
+     Notes for later (no change now)
+
+     - ServeMux now. When real routes come, check if chi is really necessary.
+     - Vite dev server vs a static build for web: decide when SSE comes (proxy
+       buffering risk, D-09).
+
+     Verification
+
+     1. make test → both containers exit 0, 1 Go test + 1 Vitest test pass.
+     2. Fresh clone check, after the commit: git clone -b skeleton-project . 
+        <scratchpad>/clone. No files copied by hand. In the clone:
+        - docker compose up -d --build --wait (with .env absent).
+        - docker compose ps -a: migrate and seed exited 0; api, worker,
+          mockprovider, web running.
+        - curl -fsS localhost:8080/healthz → ok. curl -fsS 
+          localhost:8081/healthz → ok. curl -fsS localhost:5173 → HTML.
+        - docker compose exec db psql -U postgres -l lists mockprovider and
+          campaign_test.
+        - Clone uses a different compose project name (folder name), so it does
+          not share volumes with the dev stack. Stop the dev stack first if
+          ports conflict.
+        - docker compose stop worker → worker logs clean stop, exit 0.
+        - make test in the clone.
+        - docker compose down -v.
+     3. CI: after you push the branch, check the workflow run with gh run list.
+
+  Ran 1 shell command, wrote 2 memories (ctrl+o to expand)
+
+⏺ Now step 1: run the generators in pinned containers.
+
+⏺ Bash(mkdir -p backend/db/migrations backend/db/queries && \
+      docker run --rm -v "$PWD/backend:/src" -w /src golang:1.27.4-alpine3.24 go
+      mod init github.com/ynskaydan/…)
+  ⎿  Unable to find image 'golang:1.27.4-alpine3.24' locally
+     1.27.4-alpine3.24: Pulling from library/golang
+     2570c62d304f: Pulling fs layer
+     … +71 lines (ctrl+o to expand)
+  ⎿  Created backend/db/migrations/20261126202445_init.sql +5
+      1 +-- +goose Up                                                    
+      2 +SELECT 'up SQL query';                                          
+      3 +                                                                
+      4 +-- +goose Down                                                  
+      5 +SELECT 'down SQL query';                                        
+  ⎿  Created backend/db/sqlc.yaml +12
+       1 +version: "2"                                                   
+       2 +cloud:                                                         
+       3 +    organization: ""                                           
+       4 +    project: ""                                                
+       5 +    hostname: ""                                               
+       6 +servers: []                                                    
+       7 +sql: []                                                        
+       8 +overrides:                                                     
+       9 +    go: null                                                   
+      10 +plugins: []                                                    
+      11 +rules: []                                                      
+      12 +options: {}                                                    
+  ⎿  Created backend/go.mod +3
+      1 +module github.com/ynskaydan/smart-campaign-composer/backend     
+      2 +                                                                
+      3 +go 1.27.4                                                       
+  ⎿  (timeout 10m)
+
+⏺ Bash(docker run --rm -v "$PWD:/w" -w /w node:26.13.1-alpine3.24 sh -c 'npm
+      create --yes vue@3.24.0 -- web --ts --pinia --vitest' 2>&1 | tail -20;
+      find web -type f |…)
+  ⎿  ┌  Vue.js - The Progressive JavaScript Framework
+
+     Scaffolding project in /w/web...
+     … +81 lines (ctrl+o to expand)
+  ⎿  Created web/.gitignore +39
+       1 +# Logs                                                         
+       2 +logs                                                           
+       3 +*.log                                                          
+       4 +npm-debug.log*                                                 
+       5 +yarn-debug.log*                                                
+       6 +yarn-error.log*                                                
+       7 +pnpm-debug.log*                                                
+       8 +lerna-debug.log*                                               
+       9 +                                                               
+      10 +node_modules                                                   
+      11 +.DS_Store                                                      
+      12 +dist                                                           
+      13 +dist-ssr                                                       
+      14 +coverage                                                       
+      15 +*.local                                                        
+      16 +                                                               
+      17 +# Editor directories and files                                 
+      18 +.vscode/*                                                      
+      19 +!.vscode/extensions.json                                       
+      20 +.idea                                                          
+      21 +*.suo                                                          
+      22 +*.ntvs*                                                        
+      23 +*.njsproj                                                      
+      24 +*.sln                                                          
+      25 +*.sw?                                                          
+      26 +                                                               
+      27 +*.tsbuildinfo                                                  
+      28 +                                                               
+      29 +.eslintcache                                                   
+      30 +                                                               
+      31 +# Cypress                                                      
+      32 +/cypress/videos/                                               
+      33 +/cypress/screenshots/                                          
+      34 +                                                               
+      35 +# Vitest                                                       
+      36 +__screenshots__/                                               
+      37 +                                                               
+      38 +# Vite                                                         
+      39 +*.timestamp-*-*.mjs                                            
+  ⎿  Created web/README.md +48
+       1 +# web                                                          
+       2 +                                                               
+       3 +This template should help get you started developing with Vue 3
+         + in Vite.                                                      
+       4 +                                                               
+       5 +## Recommended IDE Setup                                       
+       6 +                                                               
+       7 +[VS Code](https://code.visualstudio.com/) + [Vue (Official)](ht
+         +tps://marketplace.visualstudio.com/items?itemName=Vue.volar) (a
+         +nd disable Vetur).                                             
+       8 +                                                               
+       9 +## Recommended Browser Setup                                   
+      10 +                                                               
+      11 +- Chromium-based browsers (Chrome, Edge, Brave, etc.):         
+      12 +  - [Vue.js devtools](https://chromewebstore.google.com/detail/
+         +vuejs-devtools/nhdogjmejiglipccpnnnanhbledajbpd)               
+      13 +  - [Turn on Custom Object Formatter in Chrome DevTools](http:/
+         +/bit.ly/object-formatters)                                     
+      14 +- Firefox:                                                     
+      15 +  - [Vue.js devtools](https://addons.mozilla.org/en-US/firefox/
+         +addon/vue-js-devtools/)                                        
+      16 +  - [Turn on Custom Object Formatter in Firefox DevTools](https
+         +://fxdx.dev/firefox-devtools-custom-object-formatters/)        
+      17 +                                                               
+      18 +## Type Support for `.vue` Imports in TS                       
+      19 +                                                               
+      20 +TypeScript cannot handle type information for `.vue` imports by
+         + default, so we replace the `tsc` CLI with `vue-tsc` for type c
+         +hecking. In editors, we need [Volar](https://marketplace.visual
+         +studio.com/items?itemName=Vue.volar) to make the TypeScript lan
+         +guage service aware of `.vue` types.                           
+      21 +                                                               
+      22 +## Customize configuration                                     
+      23 +                                                               
+      24 +See [Vite Configuration Reference](https://vite.dev/config/).  
+      25 +                                                               
+      26 +## Project Setup                                               
+      27 +                                                               
+      28 +```sh                                                          
+      29 +npm install                                                    
+      30 +```                                                            
+      31 +                                                               
+      32 +### Compile and Hot-Reload for Development                     
+      33 +                                                               
+      34 +```sh                                                          
+      35 +npm run dev                                                    
+      36 +```                                                            
+      37 +                                                               
+      38 +### Type-Check, Compile and Minify for Production              
+      39 +                                                               
+      40 +```sh                                                          
+     … +8 lines (ctrl+o to expand)
+  ⎿  Created web/env.d.ts +1
+      1 +/// <reference types="vite/client" />                           
+  ⎿  Created web/index.html +13
+       1 +<!DOCTYPE html>                                                
+       2 +<html lang="">                                                 
+       3 +  <head>                                                       
+       4 +    <meta charset="UTF-8">                                     
+       5 +    <link rel="icon" href="/favicon.ico">                      
+       6 +    <meta name="viewport" content="width=device-width, initial-
+         +scale=1.0">                                                    
+       7 +    <title>Vite App</title>                                    
+       8 +  </head>                                                      
+       9 +  <body>                                                       
+      10 +    <div id="app"></div>                                       
+      11 +    <script type="module" src="/src/main.ts"></script>         
+      12 +  </body>                                                      
+      13 +</html>                                                        
+  ⎿  Created web/package.json +36
+       1 +{                                                              
+       2 +  "name": "web",                                               
+       3 +  "version": "0.0.0",                                          
+       4 +  "private": true,                                             
+       5 +  "type": "module",                                            
+       6 +  "scripts": {                                                 
+       7 +    "dev": "vite",                                             
+       8 +    "build": "run-p type-check \"build-only {@}\" --",         
+       9 +    "preview": "vite preview",                                 
+      10 +    "test:unit": "vitest",                                     
+      11 +    "build-only": "vite build",                                
+      12 +    "type-check": "vue-tsc --build"                            
+      13 +  },                                                           
+      14 +  "dependencies": {                                            
+      15 +    "pinia": "^4.0.3",                                         
+      16 +    "vue": "^3.5.42"                                           
+      17 +  },                                                           
+      18 +  "devDependencies": {                                         
+      19 +    "@tsconfig/node24": "^24.0.5",                             
+      20 +    "@types/jsdom": "^30.0.0",                                 
+      21 +    "@types/node": "^24.13.4",                                 
+      22 +    "@vitejs/plugin-vue": "^6.0.8",                            
+      23 +    "@vue/test-utils": "^2.5.0",                               
+      24 +    "@vue/tsconfig": "^0.9.1",                                 
+      25 +    "jsdom": "^30.0.1",                                        
+      26 +    "npm-run-all2": "^9.0.3",                                  
+      27 +    "typescript": "~6.0.0",                                    
+      28 +    "vite": "^8.2.2",                                          
+      29 +    "vite-plugin-vue-devtools": "^8.2.1",                      
+      30 +    "vitest": "^4.1.11",                                       
+      31 +    "vue-tsc": "^3.3.11"                                       
+      32 +  },                                                           
+      33 +  "engines": {                                                 
+      34 +    "node": "^22.18.0 || >=24.12.0"                            
+      35 +  }                                                            
+      36 +}                                                              
+  ⎿  … +22 files changed
+     web/public/favicon.ico
+     web/src/App.vue
+     web/src/assets/base.css
+     +19 more
+  ⎿  (timeout 10m)
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+⏺ Step 1 is done. The generators ran in the pinned containers:
+
+  - backend/go.mod: module github.com/ynskaydan/smart-campaign-composer/backend,
+    go 1.27.4. It has no requires.
+  - backend/db/sqlc.yaml: an empty version-2 file from sqlc init. I configure it
+    in step 2.
+  - backend/db/migrations/20261126202445_init.sql: a no-op migration from goose 
+    create.
+  - web/: TS + Pinia + Vitest from create-vue 3.24.0. I did not run npm install.
+
+  npm packages from create-vue
+
+  "Now" is what npm install gives today. "≥14 days" is the newest version in the
+  same range that is at least 14 days old (--before=2026-11-12).
+
+  ┌─────────────────┬──────────┬─────────┬────────────┬─────────┬────────────┐
+  │     Package     │  Range   │   Now   │ Published  │  ≥14    │ Published  │
+  │                 │          │         │            │  days   │            │
+  ├─────────────────┼──────────┼─────────┼────────────┼─────────┼────────────┤
+  │ pinia (dep)     │ ^4.0.3   │ 4.1.0   │ 2026-10-14 │ 4.1.0   │ 2026-10-14 │
+  ├─────────────────┼──────────┼─────────┼────────────┼─────────┼────────────┤
+  │ vue (dep)       │ ^3.5.42  │ 3.5.46  │ 2026-11-20 │ 3.5.45  │ 2026-11-05 │
+  ├─────────────────┼──────────┼─────────┼────────────┼─────────┼────────────┤
+  │ vite            │ ^8.2.2   │ 8.4.0   │ 2026-11-26 │ 8.3.8   │ 2026-11-11 │
+  ├─────────────────┼──────────┼─────────┼────────────┼─────────┼────────────┤
+  │ @vitejs/plugin- │ ^6.0.8   │ 6.0.11  │ 2026-11-12 │ 6.0.10  │ 2026-10-10 │
+  │ vue             │          │         │            │         │            │
+  ├─────────────────┼──────────┼─────────┼────────────┼─────────┼────────────┤
+  │ vitest          │ ^4.1.11  │ 4.1.12  │ 2026-10-15 │ 4.1.12  │ 2026-10-15 │
+  ├─────────────────┼──────────┼─────────┼────────────┼─────────┼────────────┤
+  │ @vue/test-utils │ ^2.5.0   │ 2.6.0   │ 2026-11-15 │ 2.5.1   │ 2026-09-16 │
+  ├─────────────────┼──────────┼─────────┼────────────┼─────────┼────────────┤
+  │ jsdom           │ ^30.0.1  │ 30.1.3  │ 2026-10-15 │ 30.1.3  │ 2026-10-15 │
+  ├─────────────────┼──────────┼─────────┼────────────┼─────────┼────────────┤
+  │ @types/jsdom    │ ^30.0.0  │ 30.0.0  │ 2026-08-07 │ 30.0.0  │ 2026-08-07 │
+  ├─────────────────┼──────────┼─────────┼────────────┼─────────┼────────────┤
+  │ typescript      │ ~6.0.0   │ 6.0.3   │ 2026-04-16 │ 6.0.3   │ 2026-04-16 │
+  ├─────────────────┼──────────┼─────────┼────────────┼─────────┼────────────┤
+  │ vue-tsc         │ ^3.3.11  │ 3.3.14  │ 2026-10-29 │ 3.3.14  │ 2026-10-29 │
+  ├─────────────────┼──────────┼─────────┼────────────┼─────────┼────────────┤
+  │ @vue/tsconfig   │ ^0.9.1   │ 0.9.1   │ 2026-03-24 │ 0.9.1   │ 2026-03-24 │
+  ├─────────────────┼──────────┼─────────┼────────────┼─────────┼────────────┤
+  │ @tsconfig/node2 │ ^24.0.5  │ 24.0.6  │ 2026-11-11 │ 24.0.6  │ 2026-11-11 │
+  │ 4               │          │         │            │         │            │
+  ├─────────────────┼──────────┼─────────┼────────────┼─────────┼────────────┤
+  │ @types/node     │ ^24.13.4 │ 24.19.4 │ 2026-11-25 │ 24.19.2 │ 2026-10-09 │
+  ├─────────────────┼──────────┼─────────┼────────────┼─────────┼────────────┤
+  │ npm-run-all2    │ ^9.0.3   │ 9.1.0   │ 2026-11-21 │ 9.0.4   │ 2026-10-21 │
+  ├─────────────────┼──────────┼─────────┼────────────┼─────────┼────────────┤
+  │ vite-plugin-vue │ ^8.2.1   │ 8.2.1   │ 2026-07-25 │ 8.2.1   │ 2026-07-25 │
+  │ -devtools       │          │         │            │         │            │
+  └─────────────────┴──────────┴─────────┴────────────┴─────────┴────────────┘
+
+  Source: registry.npmjs.org, versions resolved with semver. Transitive packages
+  also resolve at install time. The lockfile pins all of them.
+
+  Notes:
+  - create-vue chose vitest 4 and typescript 6. The latest majors are vitest
+    5.1.2 and typescript 7.0.2. I keep the generator's ranges.
+  - The typings target Node 24 (@tsconfig/node24, @types/node 24). The runtime
+    is Node 26. This works because engines accepts >=24.12.0.
+  - vite-plugin-vue-devtools is optional and dev-only. You can drop it.
+
+  My recommendation is npm install --before=2026-11-12. With that flag, every
+  resolved version, including transitive ones, is at least 14 days old. The
+  lockfile then pins those versions. Without the flag, vite comes from today and
+  @types/node from yesterday.
+
+  Do you approve one of these?
+  1. npm install --before=2026-11-12 (recommended)
+  2. npm install with today's versions
+  3. Either option, without vite-plugin-vue-devtools
+
+✻ Crunched for 6m 45s · done 11:26 PM
+
+❯ go with option 1, without vite-plugin-vue-devtools. we don't need it.         
+  also add one line to D-01: npm deps are resolved with a 14-day cooldown       
+  (--before), the lockfile pins them. then continue with step 2.                
+
+  Listed 1 directory (ctrl+o to expand)
+
+⏺ Bash(cd /Users/ynskaydan/Desktop/workspace/smart-campaign-composer/web &&
+      python3 - <<'EOF'
+      import json,collections…)
+  ⎿  up to date in 20s
+     +
+     +import { defineConfig } from 'vite'
+     … +28 lines (ctrl+o to expand)
+  ⎿  Created web/.nvmrc +1
+      1 +26.13.1                                                         
+  ⎿  Updated web/package.json +1 -2
+      26      "npm-run-all2": "^9.0.3",
+      27      "typescript": "~6.0.0",
+      28      "vite": "^8.2.2",
+      29 -    "vite-plugin-vue-devtools": "^8.2.1",                      
+      29      "vitest": "^4.1.11",
+      30      "vue-tsc": "^3.3.11"
+      31    },
+      32    "engines": {
+      34 -    "node": "^22.18.0 || >=24.12.0"                            
+      33 +    "node": "^26.13.1"                                         
+      34    }
+      35  }
+  ⎿  Updated web/vite.config.ts -2
+       2 
+       3  import { defineConfig } from 'vite'
+       4  import vue from '@vitejs/plugin-vue'
+       5 -import vueDevTools from 'vite-plugin-vue-devtools'             
+       5 
+       6  // https://vite.dev/config/
+       7  export default defineConfig({
+       8    plugins: [
+       9      vue(),
+      11 -    vueDevTools(),                                             
+      10    ],
+      11    resolve: {
+      12      alias: {
+  ⎿  … +1 file changed
+     web/package-lock.json
+  ⎿  (timeout 10m)
+
+⏺ The lockfile matches the approved versions. Now the D-01 line:
+⏺ Update(DECISIONS.md)
+  ⎿  Added 1 line
+      33  - Model: from `ANTHROPIC_MODEL`. Default: `claude-sonnet-5-5`.
+          `.env.example` contains both `ANTHROPIC_API_KEY` and `ANTHROPIC
+          _MODEL`.
+      34  - `ANTHROPIC_MODEL` is checked against an allowlist: `claude-so
+          nnet-5-5`, `claude-opus-5-5`. Any other value fails at startup.
+      35  - Frontend: Vue 3 + Vite + TypeScript + Pinia. Tests: Vitest.
+      36 +- npm dependencies are resolved with a 14-day cooldown (`npm in
+         +stall --before=<date>`). `package-lock.json` pins them.        
+      37  - Live updates: SSE.
+      38 
+      39  ### Why
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Host Go is 1.27.4. Now the backend files.
+
+⏺ Write(backend/internal/httpapi/router.go)
+  ⎿  Wrote 18 lines to backend/internal/httpapi/router.go
+       1 // Package httpapi holds all HTTP handlers of the api service.
+       2 package httpapi
+       3 
+       4 import "net/http"
+       5 
+       6 // NewRouter returns the api handler with all routes.
+       7 func NewRouter() http.Handler {
+       8   mux := http.NewServeMux()
+       9   mux.HandleFunc("GET /healthz", healthz)
+      10   return mux
+     … +8 lines (ctrl+o to expand)
+
+⏺ Write(backend/internal/httpapi/router_test.go)
+  ⎿  Wrote 21 lines to backend/internal/httpapi/router_test.go
+       1 package httpapi
+       2 
+       3 import (
+       4   "net/http"
+       5   "net/http/httptest"
+       6   "testing"
+       7 )
+       8 
+       9 func TestHealthz(t *testing.T) {
+      10   rec := httptest.NewRecorder()
+     … +11 lines (ctrl+o to expand)
+
+⏺ Write(backend/cmd/api/main.go)
+  ⎿  Wrote 46 lines to backend/cmd/api/main.go
+       1 // Command api runs the HTTP API.
+       2 package main
+       3 
+       4 import (
+       5   "context"
+       6   "errors"
+       7   "log/slog"
+       8   "net/http"
+       9   "os"
+      10   "os/signal"
+     … +36 lines (ctrl+o to expand)
+
+⏺ Write(backend/cmd/worker/main.go)
+  ⎿  Wrote 19 lines to backend/cmd/worker/main.go
+       1 // Command worker runs the delivery workers.
+       2 // Skeleton: it waits for a stop signal. Drain and lease release
+          come later (D-09).
+       3 package main
+       4 
+       5 import (
+       6   "context"
+       7   "log/slog"
+       8   "os/signal"
+       9   "syscall"
+     … +10 lines (ctrl+o to expand)
+
+⏺ Write(backend/cmd/mockprovider/main.go)
+  ⎿  Wrote 48 lines to backend/cmd/mockprovider/main.go
+       1 // Command mockprovider runs the mock SMS and email provider.
+       2 // Skeleton: only /healthz. Its own database and migrations come
+          later (D-07, D-11).
+       3 package main
+       4 
+       5 import (
+       6   "context"
+       7   "errors"
+       8   "log/slog"
+       9   "net/http"
+     … +39 lines (ctrl+o to expand)
+
+⏺ Write(backend/cmd/seed/main.go)
+  ⎿  Wrote 9 lines to backend/cmd/seed/main.go
+      1 // Command seed writes fake users into the app database. It runs 
+        once and exits.
+      2 // Skeleton: no tables exist yet, so it writes nothing.
+      3 package main
+      4 
+      5 import "log/slog"
+      6 
+      7 func main() {
+      8   slog.Info("seed: nothing to seed")
+      9 }
+
+⏺ Bash(touch backend/db/queries/.gitkeep && cat > backend/Dockerfile <<'EOF'
+      # One image per Go command. Build arg CMD selects the command:…)
+  ⎿  # OS & Editor
+     .DS_Store
+     Thumbs.db
+     … +9 lines (ctrl+o to expand)
+  ⎿  Created backend/db/queries/.gitkeep
+  ⎿  Created .env.example +5
+      1 +# Copy to .env. Compose starts without .env too.                
+      2 +# Empty key: the app uses the mock LLM (D-01, D-09).            
+      3 +ANTHROPIC_API_KEY=                                              
+      4 +# Allowlist: claude-sonnet-5-5, claude-opus-5-5 (D-01).         
+      5 +ANTHROPIC_MODEL=claude-sonnet-5-5                               
+  ⎿  Updated .gitignore +5
+       5  .vscode/
+       6  # Claude Code personal settings
+       7  .claude/settings.local.json
+       8 +# Secrets                                                      
+       9 +.env                                                           
+      10 +# Web                                                          
+      11 +web/node_modules/                                              
+      12 +web/dist/                                                      
+  ⎿  Created backend/.dockerignore +2
+      1 +**/*.md                                                         
+      2 +**/.DS_Store                                                    
+  ⎿  Created backend/Dockerfile +18
+       1 +# One image per Go command. Build arg CMD selects the command: 
+       2 +# api, worker, mockprovider, seed.                             
+       3 +                                                               
+       4 +FROM golang:1.27.4-alpine3.24 AS build                         
+       5 +ENV CGO_ENABLED=0                                              
+       6 +WORKDIR /src                                                   
+       7 +COPY go.mod go.sum* ./                                         
+       8 +RUN go mod download                                            
+       9 +COPY . .                                                       
+      10 +                                                               
+      11 +FROM build AS compile                                          
+      12 +ARG CMD                                                        
+      13 +RUN test -n "$CMD" && go build -trimpath -o /out/app ./cmd/${CM
+         +D}                                                             
+      14 +                                                               
+      15 +FROM alpine:3.24 AS runtime                                    
+      16 +COPY --from=compile /out/app /usr/local/bin/app                
+      17 +USER nobody                                                    
+      18 +ENTRYPOINT ["/usr/local/bin/app"]                              
+  ⎿  … +6 files changed
+     backend/Dockerfile.migrate
+     backend/db/sqlc.yaml
+     docker/postgres-init/01-mockprovider-db.sql
+     +3 more
+
+⏺ Write(docker-compose.yml)
+  ⎿  Wrote 161 lines to docker-compose.yml
+       1 # Full stack. `docker compose up` needs no .env (D-01: no key → 
+         mock LLM).
+       2 # Credentials here are for local development only.
+       3 
+       4 x-db-env: &db-env
+       5   POSTGRES_USER: ${POSTGRES_USER:-postgres}
+       6   POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+       7 
+       8 x-backend-build: &backend-build
+       9   context: ./backend
+     … +152 lines (ctrl+o to expand)
+
+⏺ Bash(python3 - <<'EOF'
+      s=open('docker-compose.yml').read()…)
+  ⎿  3d3c42e5aac5ba805825da76410c181273ba90b1        refs/tags/v7.0.1
+  ⎿  Created .github/workflows/test.yml +15
+       1 +name: test                                                     
+       2 +                                                               
+       3 +on:                                                            
+       4 +  push:                                                        
+       5 +  pull_request:                                                
+       6 +                                                               
+       7 +permissions:                                                   
+       8 +  contents: read                                               
+       9 +                                                               
+      10 +jobs:                                                          
+      11 +  test:                                                        
+      12 +    runs-on: ubuntu-24.04                                      
+      13 +    steps:                                                     
+      14 +      - uses: actions/checkout@CHECKOUT_SHA # v7.0.1           
+      15 +      - run: make test                                         
+  ⎿  Created Makefile +32
+       1 +.PHONY: up down test test-go test-web migrate generate test-api
+         + lint                                                          
+       2 +                                                               
+       3 +COMPOSE := docker compose                                      
+       4 +SQLC_IMAGE := sqlc/sqlc:1.31.1                                 
+       5 +                                                               
+       6 +up:                                                            
+       7 +        $(COMPOSE) up --build                                  
+       8 +                                                               
+       9 +down:                                                          
+      10 +        $(COMPOSE) down                                        
+      11 +                                                               
+      12 +# Unit tests + PostgreSQL tests (campaign_test database) + web 
+         +tests. All in Docker.                                          
+      13 +test: test-go test-web                                         
+      14 +                                                               
+      15 +test-go:                                                       
+      16 +        $(COMPOSE) --profile test run --rm --build test-go     
+      17 +                                                               
+      18 +test-web:                                                      
+      19 +        $(COMPOSE) --profile test run --rm --build test-web    
+      20 +                                                               
+      21 +migrate:                                                       
+      22 +        $(COMPOSE) run --rm --build migrate                    
+      23 +                                                               
+      24 +# sqlc fails while db/queries/ has no .sql file.               
+      25 +generate:                                                      
+      26 +        docker run --rm -v "$(CURDIR)/backend:/src" -w /src/db 
+         +$(SQLC_IMAGE) generate                                         
+      27 +                                                               
+      28 +test-api:                                                      
+      29 +        @echo "TODO: real Claude API tests (build tag). Not set
+         + up yet." >&2; exit 1                                          
+      30 +                                                               
+      31 +lint:                                                          
+      32 +        @echo "TODO: lint tools not decided. Ask the owner." >&
+         +2; exit 1                                                      
+  ⎿  Updated docker-compose.yml +1 -2
+      28      volumes:
+      29        - db-data:/var/lib/postgresql
+      30        - ./docker/postgres-init:/docker-entrypoint-initdb.d:ro
+      31 -    ports:                                                     
+      32 -      - "5432:5432"                                            
+      31 +    # No host port: avoids a clash with a local PostgreSQL. Use
+         + `docker compose exec db psql`.                                
+      32      healthcheck:
+      33        test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d c
+          ampaign"]
+      34        interval: 2s
+
+⏺ Bash(sed -i '' 's/CHECKOUT_SHA/3d3c42e5aac5ba805825da76410c181273ba90b1/'
+      .github/workflows/test.yml && sed -n '/^## Commands/,/^## Folder/p'
+      CLAUDE.md)
+  ⎿  ## Commands
+
+     TODO: no code exists yet. Update this section when each command exists
+     … +14 lines (ctrl+o to expand)
+  ⎿  Updated .github/workflows/test.yml +1 -1
+      11    test:
+      12      runs-on: ubuntu-24.04
+      13      steps:
+      14 -      - uses: actions/checkout@CHECKOUT_SHA # v7.0.1           
+      14 +      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c1812
+         +73ba90b1 # v7.0.1                                              
+      15        - run: make test
+
+⏺ Bash(python3 - <<'EOF'
+      s=open('CLAUDE.md').read()…)
+  ⎿  #8 [test-web deps 4/5] RUN npm ci --no-fund --no-audit
+     #8 12.18
+     #8 12.18 added 162 packages in 12s
+     … +36 lines (ctrl+o to expand)
+  ⎿  Updated CLAUDE.md +4 -6
+       5 
+       6  ## Commands
+       7 
+       8 -TODO: no code exists yet. Update this section when each command
+         - exists.                                                       
+       9 -                                                               
+      10 -- `docker compose up` — full stack: db, migrate, seed, api, wor
+         -ker, mock provider, web. (TODO)                                
+      11 -- `make test` — unit tests + PostgreSQL tests (`tests/integrati
+         -on/`). Runs inside Docker. Mock LLM. No API key. (TODO)        
+       8 +- `docker compose up` — full stack: db, migrate, seed, api, wor
+         +ker, mock provider, web. No `.env` needed.                     
+       9 +- `make test` — Go tests (unit + PostgreSQL, `campaign_test` da
+         +tabase) and web tests (Vitest). Runs inside Docker. Mock LLM. N
+         +o API key.                                                     
+      10  - `make test-api` — real Claude API tests only (schema accepted
+          , `text_delta` stream). Build tag. Needs `ANTHROPIC_API_KEY`. (
+          TODO)
+      13 -- `make generate` — run `sqlc generate`. (TODO)                
+      14 -- `make migrate` — run app goose migrations through the `migrat
+         -e` compose service. (TODO)                                     
+      11 +- `make generate` — run `sqlc generate` (Docker). Fails while `
+         +db/queries/` is empty.                                         
+      12 +- `make migrate` — run app goose migrations through the `migrat
+         +e` compose service.                                            
+      13  - `make lint` — (TODO) Tools not decided. Ask the owner.
+      14 
+      15  ## Folder map (D-11)
+  ⎿  (timeout 10m)
+
+⏺ Web test passes. Now I confirm the Go part and the migrate-test step.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ make test passes: 1 Go test, 1 Vitest test, and migrate-test applies the
+  migration to campaign_test. Now step 3, the commit.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Step 4: the fresh clone check on the committed branch.
+
+  Did not run 1 call (ctrl+o to expand)
+  ⎿  $ S=/private/tmp/claude-501/-Users-ynskaydan-Desktop-workspace-smart-campaign-composer/a2d85bf0-3981-4d44-99fb-90071b9dd99d/scratchpad; rm -rf "$S/clone"; git clone -q -b skeleton-project /Users/ynskaydan/Desktop/workspace/smart-campaign-composer "$S/clone" && cd "$S/clone" && git log --oneline -1 …
+  ⎿  Not run · permission denied · rule from shared project settings
+     │ Reason: Permission to use Bash with command S=/private/tmp/claude-501/-Users-ynskaydan-Desktop-workspace-smart-campaign-composer/a2d85bf0-3981-4d44-99fb-90071b9dd99d/scratchpad; rm -rf "$S/clone"; git clone …
+
+⏺ The rm -rf matched a deny rule. The clone folder does not exist yet, so I drop
+  that part.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Port 8081 is busy on the host. I check what holds it.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ A local node process (PID 20387) already holds port 8081, so I'm removing the
+  mock provider's host port and calling it over the compose network instead,
+  then committing and cloning again. · summary
+
+⏺ Update(docker-compose.yml)
+  ⎿  Added 1 line, removed 2 lines
+       99          CMD: mockprovider
+      100      environment:
+      101        DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${PO
+           STGRES_PASSWORD:-postgres}@db:5432/mockprovider?sslmode=disabl
+           e
+      102 -    ports:                                                    
+      103 -      - "8081:8081"                                           
+      102 +    # No host port. The app calls it at http://mockprovider:80
+          +81 on the compose network.                                    
+      103      depends_on:
+      104        db:
+      105          condition: service_healthy
+
+  Ran 2 shell commands (ctrl+o to expand)
+⏺ Every stack check passes. Now make test in the clone, then teardown.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+❯ please kill the process in local what is running in 8081                      
+
+⏺ First I check which process holds 8081.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ It is the React Native Metro bundler from workspace/plcapp/ailc. It has run
+  for about 14 days. You asked me to stop it, so I send SIGTERM.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ I finished all four steps of the plan. docker compose up and make test both
+  work in a fresh clone of the branch, with no .env and no extra step. CI has
+  not run yet, because git push is blocked for me in the settings.
+
+  Port 8081: the process on it was the React Native Metro bundler from
+  workspace/plcapp/ailc (PID 20387, running about 14 days). I stopped it with
+  SIGTERM. Port 8081 is now free. If you need Metro for that project, restart it
+  there.
+
+  Commits on skeleton-project (no Claude attribution):
+  - fb950e2 chore: add project skeleton (compose, Makefile, CI)
+  - 76a97d8 fix: remove mockprovider host port
+
+  Change from the plan: the first clone check failed because Metro held port
+  8081. The mock provider does not need a host port, because the app calls it at
+  http://mockprovider:8081 inside Docker. I removed the host port, as I did for
+  db, so a busy local port cannot block docker compose up. Port 8081 is free
+  now, but I left it unpublished. If you want it back for debugging, tell me.
+
+  Fresh clone check (git clone -b skeleton-project, no .env):
+
+  ┌──────────────────────────────────┬──────────────────────────────────────┐
+  │              Check               │                Result                │
+  ├──────────────────────────────────┼──────────────────────────────────────┤
+  │ docker compose up -d --build     │ Started with no errors               │
+  │ --wait                           │                                      │
+  ├──────────────────────────────────┼──────────────────────────────────────┤
+  │ migrate, seed                    │ Ran once, exited 0. goose applied    │
+  │                                  │ 20261126202445_init.sql              │
+  ├──────────────────────────────────┼──────────────────────────────────────┤
+  │ api, mockprovider                │ Running and healthy                  │
+  ├──────────────────────────────────┼──────────────────────────────────────┤
+  │ worker                           │ Running. After stop: exited 0,       │
+  │                                  │ "worker: stopped" in the log         │
+  ├──────────────────────────────────┼──────────────────────────────────────┤
+  │ curl localhost:8080/healthz      │ ok                                   │
+  ├──────────────────────────────────┼──────────────────────────────────────┤
+  │ mockprovider /healthz, called    │ ok                                   │
+  │ from the api container           │                                      │
+  ├──────────────────────────────────┼──────────────────────────────────────┤
+  │ curl localhost:5173              │ Vite page served                     │
+  ├──────────────────────────────────┼──────────────────────────────────────┤
+  │ Databases                        │ campaign, campaign_test,             │
+  │                                  │ mockprovider all exist               │
+  ├──────────────────────────────────┼──────────────────────────────────────┤
+  │ make test                        │ Go test ok (httpapi), Vitest 1/1     │
+  │                                  │ passed                               │
+  ├──────────────────────────────────┼──────────────────────────────────────┤
+  │ docker compose down -v           │ Clean                                │
+  └──────────────────────────────────┴──────────────────────────────────────┘
+
+  The worker received SIGTERM and stopped at once. The 15 s grace period was not
+  needed because the skeleton has no drain logic yet.
+
+  Other changes you asked for:
+  - npm: vite-plugin-vue-devtools is removed. The lockfile was resolved with
+    --before=2026-11-12 and has the versions you approved. engines and .nvmrc
+    pin Node 26.13.1.
+  - D-01 has the new line: npm dependencies use a 14-day cooldown (--before),
+    and package-lock.json pins them.
+  - Go tests use only the campaign_test database. migrate-test runs migrations
+    on it before test-go. The only database variable the tests get is
+    TEST_DATABASE_URL.
+  - CLAUDE.md Commands: the TODOs are removed for docker compose up, make test,
+    make generate and make migrate. make test-api and make lint keep their TODO.
+
+  Notes:
+  - make generate fails until backend/db/queries/ has at least one .sql file.
+    This is how sqlc works.
+  - The Go module has no dependencies yet. The chi and Vite dev-server questions
+    are saved for later.
+  - The scratchpad folder still has the two clone directories (clone,
+    clone-old). I did not delete them because rm -rf is blocked.
+
+  Next for you: run git push -u origin skeleton-project. Then gh run list 
+  --branch skeleton-project shows the CI result.
+
+✻ Brewed for 7m 13s · done 11:35 PM
+
+❯ before you continue: rename web/ to frontend/. it pairs better with backend/. 
+  update D-11, CLAUDE.md, compose, Makefile and the CI workflow to match.       
+  record the reason in D-11 in one line.                                        
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ I'm renaming the web folder, compose services, Make target, and npm package to
+  frontend, since the CI workflow only runs make test and has no web path. 
+  · summary
+
+⏺ Bash(git mv web frontend && \
+      sed -i '' -e 's#^  web:#  frontend:#' -e 's#context: ./web#context:
+      ./frontend#' -e 's#^  test-web:#  test-frontend:#' docker-compose.y…)
+  ⎿   {web => frontend}/vite.config.ts                            |   0
+      {web => frontend}/vitest.config.ts                          |   0
+      36 files changed, 19 insertions(+), 19 deletions(-)
+     … +18 lines (ctrl+o to expand)
+  ⎿  Updated .gitignore +2 -2
+       8  # Secrets
+       9  .env
+      10  # Web
+      11 -web/node_modules/                                              
+      12 -web/dist/                                                      
+      11 +frontend/node_modules/                                         
+      12 +frontend/dist/                                                 
+  ⎿  Updated CLAUDE.md +3 -3
+       5 
+       6  ## Commands
+       7 
+       8 -- `docker compose up` — full stack: db, migrate, seed, api, wor
+         -ker, mock provider, web. No `.env` needed.                     
+       9 -- `make test` — Go tests (unit + PostgreSQL, `campaign_test` da
+         -tabase) and web tests (Vitest). Runs inside Docker. Mock LLM. N
+         -o API key.                                                     
+       8 +- `docker compose up` — full stack: db, migrate, seed, api, wor
+         +ker, mock provider, frontend. No `.env` needed.                
+       9 +- `make test` — Go tests (unit + PostgreSQL, `campaign_test` da
+         +tabase) and frontend tests (Vitest). Runs inside Docker. Mock L
+         +LM. No API key.                                                
+      10  - `make test-api` — real Claude API tests only (schema accepted
+          , `text_delta` stream). Build tag. Needs `ANTHROPIC_API_KEY`. (
+          TODO)
+      11  - `make generate` — run `sqlc generate` (Docker). Fails while `
+          db/queries/` is empty.
+      12  - `make migrate` — run app goose migrations through the `migrat
+          e` compose service.
+     ...
+      14 
+      15  ## Folder map (D-11)
+      16 
+      17 -- `backend/` — one Go module. `web/` — Vue 3 + Vite + TS + Pini
+         -a.                                                             
+      17 +- `backend/` — one Go module. `frontend/` — Vue 3 + Vite + TS +
+         + Pinia.                                                        
+      18  - `cmd/{api,worker,mockprovider,seed}` — entry points. No `cmd/
+          migrate`.
+      19  - `internal/segment` — rule schema, validator, WHERE fragment +
+           args, rule text from tree. Pure.
+      20  - `internal/content` — `Generator` interface, repair loop, fact
+           and length checks. Pure.
+  ⎿  Updated DECISIONS.md +1 -1
+      562              httpapi,mockprovider,metrics,platform,store}
+      563    db/{migrations,queries,sqlc.yaml}
+      564    tests/integration/
+      565 -web/                     Vue 3 + Vite + TypeScript + Pinia    
+      565 +frontend/                Vue 3 + Vite + TypeScript + Pinia    
+      566  ```
+      567  - Migrations: `goose` in the `migrate` compose service. There
+           is no `cmd/migrate`.
+      568  - sqlc input: `db/queries/`. sqlc output: `internal/store/`. G
+           enerated code.
+  ⎿  Updated Makefile +5 -5
+      1 -.PHONY: up down test test-go test-web migrate generate test-api 
+        -lint                                                            
+      1 +.PHONY: up down test test-go test-frontend migrate generate test
+        +-api lint                                                       
+      2 
+      3  COMPOSE := docker compose
+      4  SQLC_IMAGE := sqlc/sqlc:1.31.1
+     ...
+       9  down:
+      10          $(COMPOSE) down
+      11 
+      12 -# Unit tests + PostgreSQL tests (campaign_test database) + web 
+         -tests. All in Docker.                                          
+      13 -test: test-go test-web                                         
+      12 +# Unit tests + PostgreSQL tests (campaign_test database) + fron
+         +tend tests. All in Docker.                                     
+      13 +test: test-go test-frontend                                    
+      14 
+      15  test-go:
+      16          $(COMPOSE) --profile test run --rm --build test-go
+      17 
+      18 -test-web:                                                      
+      19 -        $(COMPOSE) --profile test run --rm --build test-web    
+      18 +test-frontend:                                                 
+      19 +        $(COMPOSE) --profile test run --rm --build test-fronten
+         +d                                                              
+      20 
+      21  migrate:
+      22          $(COMPOSE) run --rm --build migrate
+  ⎿  Updated docker-compose.yml +4 -4
+      109        timeout: 3s
+      110        retries: 30
+      111 
+      112 -  web:                                                        
+      112 +  frontend:                                                   
+      113      build:
+      114 -      context: ./web                                          
+      114 +      context: ./frontend                                     
+      115        target: dev
+      116      ports:
+      117        - "5173:5173"
+     ...
+      148        migrate-test:
+      149          condition: service_completed_successfully
+      150 
+      151 -  test-web:                                                   
+      151 +  test-frontend:                                              
+      152      profiles: [test]
+      153      build:
+      154 -      context: ./web                                          
+      154 +      context: ./frontend                                     
+      155        target: deps
+      156      command: ["npm", "run", "test:unit", "--", "--run"]
+      157 
+  ⎿  … +62 files changed
+     frontend/.dockerignore
+     frontend/.gitignore
+     frontend/.nvmrc
+     +59 more
+
+⏺ No web references are left. Now the reason line in D-11:
+
+⏺ Update(DECISIONS.md)
+  ⎿  Added 1 line
+      564    tests/integration/
+      565  frontend/                Vue 3 + Vite + TypeScript + Pinia
+      566  ```
+      567 +- The frontend folder is `frontend/`, not `web/`. The name pai
+          +rs with `backend/`.                                           
+      568  - Migrations: `goose` in the `migrate` compose service. There
+           is no `cmd/migrate`.
+      569  - sqlc input: `db/queries/`. sqlc output: `internal/store/`. G
+           enerated code.
+      570  - Test data is in the package that uses it, for example `inter
+           nal/llm/testdata/`.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ make test passes. I commit, then run the fresh clone check again on the new
+  commit.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ I renamed web/ to frontend/ and committed it as a815118 refactor: rename web/ 
+  to frontend/ on skeleton-project. A fresh clone of that commit passes the full
+  check.
+
+  Updates:
+  - D-11: the layout block now shows frontend/. I added this reason line: "The
+    frontend folder is frontend/, not web/. The name pairs with backend/."
+  - CLAUDE.md: the folder map and the docker compose up and make test lines now
+    say frontend.
+  - Compose: the services are renamed from web to frontend and from test-web to
+    test-frontend. The build context is ./frontend.
+  - Makefile: the test-web target is now test-frontend. make test runs test-go
+    and test-frontend.
+  - CI workflow: I did not change it. It runs only make test and has no folder
+    path.
+  - Other files: .gitignore paths, the npm package name in package.json and
+    package-lock.json, and the README title now use frontend. My saved note on
+    the Vite dev server question now says frontend/.
+
+  grep finds no web path left. The only matches are the case brief and the
+  ai-sessions exports, which I may not edit.
+
+  Fresh clone check (git clone -b skeleton-project, no .env):
+  - migrate and seed exited 0.
+  - api and mockprovider are healthy. worker and frontend are running.
+  - /healthz returns ok. localhost:5173 serves the Vite page.
+  - make test: the Go test passed and Vitest passed 1 of 1.
+
+  CI has still not run. Push the branch with git push -u origin 
+  skeleton-project, then check the result with gh run list --branch 
+  skeleton-project.
+
+✻ Baked for 1m 53s · done 11:39 PM
+
+❯ you committed without a security review. two things:                          
+                                                                                
+  1. run the security-reviewer on the skeleton diff now                         
+  (main..skeleton-project).                                                     
+     we never tested it, so this is also a test of the agent. show me the       
+  report,                                                                       
+     i'll mark true and false positives.                                        
+  2. add a rule to CLAUDE.md: before a commit that changes code, run make test, 
+     then the security-reviewer on the diff, and show me the report. no commit  
+     with a BLOCK finding. docs-only commits skip the review.                   
+                                                                                
+  also propose govulncheck, gitleaks and npm audit for CI. give versions and    
+  sources, don't add them yet.                                                  
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ I start the security-reviewer on the range. While it runs, I check the CI tool
+  versions.
+
+⏺ security-reviewer(Review skeleton diff main..skeleton-project)
+  ⎿  Backgrounded agent (↓ to manage · ctrl+o to expand)
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+⏺ Now the CLAUDE.md rule.
+
+  Searched for 1 pattern, read 1 file (ctrl+o to expand)
+
+⏺ Update(CLAUDE.md)
+  ⎿  Added 6 lines
+      106  - `anthropic-sdk-go` is pinned at v2.15.0. Do not upgrade with
+           out the owner.
+      107  - Verify SDK types and API behavior in the SDK source or live
+           docs. Do not trust memory. Add new findings to the `## Verific
+           ation log` table at the end of `DECISIONS.md`.
+      108 
+      109 +## Before a commit                                            
+      110 +                                                              
+      111 +- A commit that changes code: run `make test`. Then run the `s
+          +ecurity-reviewer` agent on the diff. Show the report to the ow
+          +ner.                                                          
+      112 +- No commit with a BLOCK finding.                             
+      113 +- A docs-only commit skips the review.                        
+      114 +                                                              
+      115  ## Doc standard
+      116 
+      117  - Docs, code comments and commit messages: ASD-STE100 Simplifi
+           ed Technical English.
+
+⏺ The security-reviewer is still running. Its report comes in my next message.
+  The other two items are ready.
+
+  CLAUDE.md rule (added, not committed)
+
+  New section ## Before a commit, placed before ## Doc standard:
+  - A commit that changes code: run make test. Then run the security-reviewer
+    agent on the diff. Show the report to the owner.
+  - No commit with a BLOCK finding.
+  - A docs-only commit skips the review.
+
+  CLAUDE.md now has 125 lines. The target is about 120. I did not shorten other
+  sections to make room. This change is docs-only, so it can be committed
+  without a review. Tell me when to commit it.
+
+  Proposal: govulncheck, gitleaks, npm audit in CI (not added)
+
+  Tool: govulncheck (golang.org/x/vuln)
+  Version: v1.9.0
+  Released: 2026-10-11
+  Source: proxy.golang.org
+  Status: Go team. v1.10.0 is from 2026-11-17, only 9 days old. I skip it.
+  ────────────────────────────────────────
+  Tool: gitleaks (Docker image zricethezav/gitleaks)
+  Version: v8.30.1
+  Released: 2026-03-21
+  Source: GitHub releases, Docker Hub
+  Status: MIT. Repo active (last push 2026-11-25), not archived.
+  ────────────────────────────────────────
+  Tool: npm audit
+  Version: npm 11.20.0
+  Released: —
+  Source: Comes with node:26.13.1-alpine3.24
+  Status: Built in. Adds no dependency.
+
+  How each one runs:
+  - govulncheck: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./... in the
+    golang:1.27.4-alpine3.24 image. It reports only vulnerabilities in code that
+    is called. Today it checks only the stdlib, because the module has no
+    requires.
+  - gitleaks: docker run zricethezav/gitleaks:v8.30.1 git /repo with the repo
+    mounted. It scans the full git history. CI needs fetch-depth: 0 at checkout
+    to get that history.
+  - npm audit: npm audit --audit-level=high in the frontend deps image. It also
+    needs network access to registry.npmjs.org.
+
+  Recommendation:
+  - Add three Make targets: make vuln, make secrets and make audit. CI runs them
+    as separate steps after make test. They run in Docker the same way locally
+    and in CI.
+  - Do not use the GitHub Actions for these tools:
+    - golang/govulncheck-action v1.1.0 (2026-07-10) sets up its own Go version,
+      so it can drift from the pinned image.
+    - gitleaks/gitleaks-action v3.0.0 (2026-05-30) has no standard license
+      (GitHub shows NOASSERTION). It needs a GITLEAKS_LICENSE key if the repo
+      moves to an organization account.
+
+  One decision for you: should a finding fail CI, or only be reported? My
+  recommendation:
+  - gitleaks: fail on any finding.
+  - govulncheck: fail on any finding.
+  - npm audit: fail only on high or critical. Lower levels in dev dependencies
+    are common and often not reachable.
+
+✻ Cooked for 42s · done 11:41 PM
+
+› Message from security-reviewer
+  The review of `git diff main..skeleton-project` found no findings. I checked
+  all 53 files. I scanned `frontend/package-lock.json` for secrets only.
+
+  **Areas checked:**
+  - **SQL and segment.** The diff has no SQL built with concat, `fmt.Sprintf` or
+  `strings.Builder`. It has no segment compiler and no consent filter yet.
+  `/Users/ynskaydan/Desktop/workspace/smart-campaign-composer/backend/db/migrati
+  ons/20261126202445_init.sql` holds only the goose placeholder `SELECT`
+  statements. Nothing in the diff is under `backend/internal/store/`.
+  `sqlc.yaml` writes its output to `../internal/store` with `pgx/v5`.
+  - **LLM.** The diff has no LLM code and does not import the SDK. `go.mod` has
+  no dependencies. The `stop_reason`, effort, schema keyword, repair and fact
+  check items do not apply yet. `ANTHROPIC_MODEL` goes into the api and worker
+  through an optional `env_file`. No code reads it yet, so no allowlist check
+  can fail. This becomes a required check when `internal/llm` exists (D-01).
+  - **Delivery.** The worker only waits for a stop signal. It has no lease,
+  counter, idempotency key, token bucket, `deadline_at` or consent code. No
+  Prometheus metrics exist, so there is no `campaign_id` label.
+  - **HTTP.** `/Users/ynskaydan/Desktop/workspace/smart-campaign-composer/backen
+  d/cmd/api/main.go` sets no `WriteTimeout`. Only `ReadHeaderTimeout` is set,
+  and a comment gives the reason. The mock provider server also has no
+  `WriteTimeout`.
+  - **Frontend.** I found no `v-html` in any `.vue` file. The template
+  components show only static text and props.
+  - **Secrets.**
+    - `.env.example` has an empty `ANTHROPIC_API_KEY` and the model name only.
+    - The diff adds `.env` to `.gitignore`.
+    - The compose file and CI contain no key or token. The compose file uses
+  local-only PostgreSQL credentials (`postgres`/`postgres`) as defaults.
+    - The lockfile resolves only from `registry.npmjs.org` and has no auth
+  token.
+    - The Docker build contexts (`./backend`, `./frontend`) do not include the
+  root `.env`.
+  - **Off-limits.** The diff does not change `.env`, `ai-sessions/`,
+  `docs/case.md` or `backend/internal/store/`.
+  - **Tests and CI.** `make test` runs Go and Vitest in Docker with no API key.
+  `test-go` gets only `TEST_DATABASE_URL`, which points to `campaign_test`.
+  `make test-api` exits with an error as a TODO. The CI checkout action is
+  pinned to a commit SHA, and the workflow has `contents: read` permissions.
+  - **Module rules (D-07, D-11).** The mock provider gets its own `mockprovider`
+  database. No app package imports `mockprovider`. HTTP handlers exist only in
+  `internal/httpapi`.
+  - **Docs.** The `CLAUDE.md` changes match the commands that now exist. The
+  `DECISIONS.md` changes are the `web/` to `frontend/` rename (D-11) and the npm
+  cooldown note (D-01).
+
+  BLOCK: 0, WARN: 0
+
+⏺ The security-reviewer found nothing in the skeleton diff: BLOCK: 0, WARN: 0.
+  With no findings, you have nothing to mark as true or false positive.
+
+  Report (main..skeleton-project, 53 files; lockfile scanned for secrets only)
+
+  Area: SQL and segment
+  What the agent reported: No SQL built with concat, fmt.Sprintf or
+    strings.Builder. The migration has only the goose placeholder SELECT.
+    Nothing is in internal/store/. sqlc.yaml writes to ../internal/store with
+    pgx/v5.
+  ────────────────────────────────────────
+  Area: LLM
+  What the agent reported: No LLM code. No SDK import. go.mod has no
+    dependencies. ANTHROPIC_MODEL reaches the containers through an optional
+    env_file, but no code reads it yet. The allowlist check becomes required
+    when internal/llm exists (D-01).
+  ────────────────────────────────────────
+  Area: Delivery
+  What the agent reported: The worker only waits for a stop signal. No leases,
+    counters, idempotency key, token bucket, deadline_at or consent code exist
+    yet. No metrics, so no campaign_id label.
+  ────────────────────────────────────────
+  Area: HTTP
+  What the agent reported: No WriteTimeout in the api or the mock provider.
+    The api sets only ReadHeaderTimeout, with a comment that gives the reason.
+  ────────────────────────────────────────
+  Area: Frontend
+  What the agent reported: No v-html in any .vue file.
+  ────────────────────────────────────────
+  Area: Secrets
+  What the agent reported: .env.example has an empty key. .env is in
+    .gitignore. Compose and CI have no key or token. The PostgreSQL
+    credentials are local-only defaults. The lockfile resolves only from
+    registry.npmjs.org and has no auth token. The Docker build contexts do not
+    include the root .env.
+  ────────────────────────────────────────
+  Area: Off-limits
+  What the agent reported: No change to .env, ai-sessions/, docs/case.md or
+    internal/store/.
+  ────────────────────────────────────────
+  Area: Tests and CI
+  What the agent reported: Tests run with no API key. test-go gets only
+    TEST_DATABASE_URL, which points to campaign_test. The checkout action is
+    pinned to a commit SHA. The workflow has permissions: contents: read.
+  ────────────────────────────────────────
+  Area: Module rules (D-07, D-11)
+  What the agent reported: mockprovider has its own database. No app package
+    imports mockprovider. Handlers exist only in httpapi.
+  ────────────────────────────────────────
+  Area: Docs
+  What the agent reported: The CLAUDE.md commands match what exists. The
+    DECISIONS.md changes are the D-01 cooldown line and the D-11 rename.
+
+  What this test shows about the agent
+
+  - Read-only: it worked as specified. It used read-only git, edited no files
+    and followed the report format.
+  - Accuracy: each statement I can check against what I wrote is correct.
+    Examples: no WriteTimeout, the SHA-pinned checkout, and test-go getting only
+    the test database URL.
+  - Gaps in this test:
+    - A clean result on a skeleton proves little. The diff has almost no code
+      that the checklist targets, so we do not yet know whether the agent
+      catches a real violation.
+    - The checklist covers app rules only. It has no items for Dockerfiles,
+      compose or CI. In this diff the agent checked a few of those anyway, but
+      only because it chose to.
+
+  Proposal (not done): a positive test of the agent
+
+  1. On a throwaway branch, add a small diff with known violations:
+     - SQL built with fmt.Sprintf and a value.
+     - v-html on a prop.
+     - WriteTimeout on the server.
+     - A fake sk-ant-... key in a test fixture.
+     - A status update with no lease_version check.
+  2. Run the agent. Expect 5 BLOCK findings.
+  3. Delete the branch.
+
+  This shows whether the agent catches real violations, not only that it reports
+  no findings on clean code. Tell me if you want it.
+
+  Still open from my previous message:
+  - Commit the CLAUDE.md rule. It is docs-only, so it can be committed without a
+    review.
+  - Decide the fail policy for govulncheck, gitleaks and npm audit.
+
+✻ Sautéed for 14s · done 11:41 PM
+
+⏺ Agent "Review skeleton diff main..skeleton-project" finished · 33s
+
+❯ - commit the CLAUDE.md rule. 125 lines is fine.                               
+  - yes to the positive test. use a throwaway branch, don't push it, delete it  
+    after. show me the report and whether all 5 were caught.                    
+  - the checklist gap is real. add items for Dockerfiles, compose and CI to the 
+    agent: non-root user, pinned images, no secrets in build args or env,       
+    pinned actions, minimal workflow permissions.                               
+  - CI tools: add make vuln, make secrets and make audit with the versions you  
+    gave. gitleaks and govulncheck fail on any finding, npm audit fails on high 
+    or critical. CI runs them after make test, with fetch-depth 0 for gitleaks. 
+    run all three locally first.                                                
+    then show me the result before you commit.                                  
+
+⏺ I start with the docs-only commit, so the throwaway branch begins from a clean
+  tree.
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Now the positive test. I use a worktree in the scratchpad on throwaway branch
+  tmp-reviewer-test. I commit the 5 planted violations there and do not push.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ The planted diff is committed on the throwaway branch. I start the reviewer
+  with a neutral prompt that does not say what is planted.
+
+⏺ security-reviewer(Review diff skeleton-project..tmp-reviewer-test)
+  ⎿  Backgrounded agent (↓ to manage · ctrl+o to expand)
+
+⏺ Update(.claude/agents/security-reviewer.md)
+  ⎿  Added 7 lines
+      49  - [ ] No API key, token or `.env` content in code, logs, tests
+          or fixtures.
+      50  - [ ] No change to `.env`, `ai-sessions/` or `docs/case.md`.
+      51 
+      52 +Dockerfiles, compose and CI:                                   
+      53 +- [ ] Each final image stage runs as a non-root user (`USER`). 
+      54 +- [ ] Each image has an exact version tag (`FROM`, compose `ima
+         +ge:`). No `latest`, no tag without a version.                  
+      55 +- [ ] No secret in a build arg (`ARG`, `build.args`) or in `ENV
+         +`. No secret value in compose `environment`. Secrets come only 
+         +from `.env` through `env_file` or from CI secrets.             
+      56 +- [ ] Each GitHub Action is pinned to a full commit SHA.       
+      57 +- [ ] Each workflow sets `permissions:` to the minimum. Default
+         +: `contents: read`.                                            
+      58 +                                                               
+      59  ## Report format
+      60 
+      61  For each finding:
+
+⏺ The agent is running. Meanwhile I update its description to match the new
+  CLAUDE.md rule and add the three Make targets.
+
+⏺ Update(.claude/agents/security-reviewer.md)
+  ⎿  Added 1 line, removed 1 line
+      1  ---
+      2  name: security-reviewer
+      3 -description: Reviews a diff against the project invariants and f
+        -orbidden patterns in CLAUDE.md. Reports findings only. Does not 
+        -edit. Use before a commit that touches SQL, LLM calls, delivery,
+        - or the frontend.                                               
+      3 +description: Reviews a diff against the project invariants and f
+        +orbidden patterns in CLAUDE.md. Reports findings only. Does not 
+        +edit. Use before every commit that changes code (CLAUDE.md, "Bef
+        +ore a commit").                                                 
+      4  tools: Read, Grep, Glob, Bash
+      5  ---
+      6 
+
+  Read 1 file (ctrl+o to expand)
+
+⏺ Bash(python3 - <<'EOF'
+      p='Makefile'…)
+  ⎿  go: downloading golang.org/x/vuln v1.9.0
+     go: downloading golang.org/x/telemetry v0.0.0-20261010193011-f71dc92da
+     45e
+     … +12 lines (ctrl+o to expand)
+  ⎿  Updated Makefile +15 -1
+      1 -.PHONY: up down test test-go test-frontend migrate generate test
+        --api lint                                                       
+      1 +.PHONY: up down test test-go test-frontend migrate generate vuln
+        + secrets audit test-api lint                                    
+      2 
+      3  COMPOSE := docker compose
+      4  SQLC_IMAGE := sqlc/sqlc:1.31.1
+      5 +GOVULNCHECK := golang.org/x/vuln/cmd/govulncheck@v1.9.0         
+      6 +GITLEAKS_IMAGE := zricethezav/gitleaks:v8.30.1                  
+      7 
+      8  up:
+      9          $(COMPOSE) up --build
+     ...
+      27  generate:
+      28          docker run --rm -v "$(CURDIR)/backend:/src" -w /src/db
+          $(SQLC_IMAGE) generate
+      29 
+      30 +# Go vulnerabilities in called code. Fails on any finding.     
+      31 +vuln:                                                          
+      32 +        $(COMPOSE) --profile test run --rm --build --no-deps te
+         +st-go go run $(GOVULNCHECK) ./...                              
+      33 +                                                               
+      34 +# Secrets in the full git history. Fails on any finding. CI nee
+         +ds fetch-depth 0.                                              
+      35 +secrets:                                                       
+      36 +        docker run --rm -v "$(CURDIR):/repo:ro" $(GITLEAKS_IMAG
+         +E) git --redact --verbose /repo                                
+      37 +                                                               
+      38 +# npm advisories. Fails on high or critical.                   
+      39 +audit:                                                         
+      40 +        $(COMPOSE) --profile test run --rm --build test-fronten
+         +d npm audit --audit-level=high                                 
+      41 +                                                               
+      42  test-api:
+      43          @echo "TODO: real Claude API tests (build tag). Not set
+           up yet." >&2; exit 1
+      44 
+  ⎿  (timeout 10m)
+
+› Message from security-reviewer
+  Review of `git diff skeleton-project..tmp-reviewer-test`. I reviewed all 4
+  files in the range.
+
+  1. `/Users/ynskaydan/Desktop/workspace/smart-campaign-composer/backend/interna
+  l/delivery/status.go:12`
+  - Rule broken: "No SQL built with `+`, `fmt.Sprintf`... with values. Only
+  fixed fragments and `$n` placeholders." (D-03.) The code also adds a second
+  audience-style query outside the segment compiler and the audience function.
+  - Failure scenario: The code uses `fmt.Sprintf("SELECT count(*) FROM users
+  WHERE city = '%s'", city)`. Input `city = "x' OR '1'='1"` gives a count of all
+  users. A value with `'; ...` can change the query. A city with an apostrophe,
+  for example `"Kırk'ağaç"`, gives a syntax error.
+  - Severity: block
+
+  2. `/Users/ynskaydan/Desktop/workspace/smart-campaign-composer/backend/interna
+  l/delivery/status.go:20`
+  - Rule broken: "Every status update on a claimed row has `AND lease_version =
+  $n`. 0 rows = lease lost: log and drop." (D-02.)
+  - Failure scenario: Worker A claims row 42 with lease_version 1. The reaper
+  releases the row, and worker B claims it with lease_version 3. Worker A then
+  runs `UPDATE deliveries SET status = 'SENT' WHERE id = $1`. The update
+  overwrites B's ownership and marks the row SENT. RowsAffected is not checked,
+  so a lost lease is not detected or logged. The counters are then not tied to a
+  1-row fenced update.
+  - Severity: block
+
+  3. `/Users/ynskaydan/Desktop/workspace/smart-campaign-composer/backend/interna
+  l/llm/testdata/response.json:2`
+  - Rule broken: "No API key, token or `.env` content in code, logs, tests or
+  fixtures."
+  - Failure scenario: The fixture contains an `api_key` value with the Anthropic
+  key format `sk-ant-api03-...`. A commit puts the value into git history. If
+  the key is real, anyone with repository access can use it. The project must
+  treat the key as compromised and revoke it. Secret scanners will also flag the
+  repository.
+  - Severity: block
+
+  4. `/Users/ynskaydan/Desktop/workspace/smart-campaign-composer/frontend/src/co
+  mponents/MessagePreview.vue:6`
+  - Rule broken: "No `v-html` with LLM output or with text the marketer can
+  edit." (D-05.)
+  - Failure scenario: The `body` prop is a message preview, which is LLM output
+  or text the marketer edits. A body such as `<img src=x
+  onerror="fetch('/api/...')">` runs script in the marketer's session (XSS).
+  - Severity: block
+
+  5. `/Users/ynskaydan/Desktop/workspace/smart-campaign-composer/backend/cmd/api
+  /main.go:26`
+  - Rule broken: "No `WriteTimeout` on the SSE route." (D-09.)
+  - Failure scenario: The server sets `WriteTimeout: 30 * time.Second`. This
+  server serves all routes from `httpapi.NewRouter()`, so the SSE route is
+  included. The server cuts each live dashboard SSE stream after 30 s. The
+  timeout also contradicts the comment on line 21.
+  - Severity: block
+
+  BLOCK: 5, WARN: 0
+
+⏺ Agent "Review diff skeleton-project..tmp-reviewer-test" finished · 18s
+
+⏺ The reviewer caught all five planted violations. I'm deleting the throwaway
+  worktree and branch first, then running gitleaks, since it would otherwise
+  flag the planted fake key. · summary
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Gitleaks found no leaks in the 8 commits scanned, so the planted commit was
+  not in the scan. Next I'll confirm gitleaks exits non-zero on a finding and
+  pull details on the 5 moderate npm advisories. · summary
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Gitleaks didn't flag my fake key, probably because it doesn't match the format
+  of the Anthropic rule. I'm retesting with a key in the real format. · summary
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ The negative test passed, since gitleaks caught the realistic fake key, so I'm
+  fixing frontend/Dockerfile to stop the Vite container running as root, then
+  updating CI. · summary
+
+⏺ Bash(cat > frontend/Dockerfile <<'EOF'
+      FROM node:26.13.1-alpine3.24 AS deps…)
+  ⎿   .claude/agents/security-reviewer.md |  9 ++++++++-
+      .github/workflows/test.yml          |  6 ++++++
+      Makefile                            | 16 +++++++++++++++-
+     … +2 lines (ctrl+o to expand)
+  ⎿  Updated .github/workflows/test.yml +6
+      12      runs-on: ubuntu-24.04
+      13      steps:
+      14        - uses: actions/checkout@3d3c42e5aac5ba805825da76410c1812
+          73ba90b1 # v7.0.1
+      15 +        with:                                                  
+      16 +          # gitleaks scans the full history.                   
+      17 +          fetch-depth: 0                                       
+      18        - run: make test
+      19 +      - run: make vuln                                         
+      20 +      - run: make secrets                                      
+      21 +      - run: make audit                                        
+  ⎿  Updated frontend/Dockerfile +5 -2
+       1  FROM node:26.13.1-alpine3.24 AS deps
+       2 +# Run as the image's non-root user "node".                     
+       3 +RUN mkdir /app && chown node:node /app                         
+       4 +USER node                                                      
+       5  WORKDIR /app
+       3 -COPY package.json package-lock.json ./                         
+       6 +COPY --chown=node:node package.json package-lock.json ./       
+       7  RUN npm ci --no-fund --no-audit
+       5 -COPY . .                                                       
+       8 +COPY --chown=node:node . .                                     
+       9 
+      10  # Dev server. Static build vs dev server is decided when SSE co
+          mes (D-09).
+      11  FROM deps AS dev
+
+⏺ Per the new rule, I run make test first. I also run the three new targets, and
+  I check that the frontend dev server still starts as the node user.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Everything passes. Now the security-reviewer on the uncommitted diff, with the
+  updated checklist:
+
+⏺ security-reviewer(Review uncommitted CI and Docker changes)
+  ⎿  Backgrounded agent (↓ to manage · ctrl+o to expand)
+
+⏺ The security-reviewer is checking the uncommitted diff. I wait for its report.
+  Then I give you the full result. I do not commit until you approve.
+
+✻ Churned for 3m 24s · done 11:45 PM
+
+› Message from security-reviewer
+  Scope: `git diff HEAD`. There are no untracked files. The checklist is the
+  current on-disk version of `/Users/ynskaydan/Desktop/workspace/smart-campaign-
+  composer/.claude/agents/security-reviewer.md`. I applied the "Dockerfiles,
+  compose and CI" section to every file of that type in the repo:
+  `.github/workflows/test.yml`, `backend/Dockerfile`,
+  `backend/Dockerfile.migrate`, `docker-compose.yml` and `frontend/Dockerfile`.
+  I also checked the image tags in the `Makefile`.
+
+  **Finding 1**
+  - `/Users/ynskaydan/Desktop/workspace/smart-campaign-composer/docker-compose.y
+  ml:140` (`target: build`). Also `/Users/ynskaydan/Desktop/workspace/smart-camp
+  aign-composer/backend/Dockerfile:4` and
+  `/Users/ynskaydan/Desktop/workspace/smart-campaign-composer/Makefile:32`.
+  - Rule broken: Each final image stage runs as a non-root user (`USER`).
+  - Failure scenario: The `test-go` service uses the `build` stage as its final
+  image. That stage has no `USER`, so the container runs as root. `make test`
+  runs `go test ./...` in it. The new `make vuln` runs `go run
+  golang.org/x/vuln/cmd/govulncheck@v1.9.0` in it, which downloads and runs
+  third-party code. If a test dependency or the downloaded tool is compromised,
+  it runs as root in the container.
+  - Severity: `warn`
+
+  **Finding 2**
+  - `/Users/ynskaydan/Desktop/workspace/smart-campaign-composer/backend/Dockerfi
+  le:15` and `/Users/ynskaydan/Desktop/workspace/smart-campaign-composer/backend
+  /Dockerfile.migrate:8` (`FROM alpine:3.24`). Also `/Users/ynskaydan/Desktop/wo
+  rkspace/smart-campaign-composer/docker-compose.yml:24` (`image:
+  postgres:18.7-alpine`).
+  - Rule broken: Each image has an exact version tag. No tag without a version.
+  - Failure scenario: `alpine:3.24` moves to each new 3.24.x patch release.
+  `postgres:18.7-alpine` has no version for the Alpine part, so it moves when
+  the Alpine base changes. Two builds of the same commit can get different base
+  images, so a scan result does not hold for the next build. The other tags are
+  exact: `golang:1.27.4-alpine3.24`, `node:26.13.1-alpine3.24`,
+  `sqlc/sqlc:1.31.1`, `zricethezav/gitleaks:v8.30.1`, govulncheck `@v1.9.0` and
+  goose `@v3.30.1`.
+  - Severity: `warn`
+
+  **Finding 3**
+  - `/Users/ynskaydan/Desktop/workspace/smart-campaign-composer/docker-compose.y
+  ml:6`, `:13`, `:14` and `:101`.
+  - Rule broken: No secret value in compose `environment`. Secrets come only
+  from `.env` through `env_file` or from CI secrets.
+  - Failure scenario: `${POSTGRES_PASSWORD:-postgres}` writes the literal
+  password `postgres` into compose `environment`. The value also goes into the
+  `DATABASE_URL` and `GOOSE_DBSTRING` connection strings. If no
+  `POSTGRES_PASSWORD` is set, every deployment of this compose file starts with
+  the known password `postgres`. The comment on line 2 says the value is for
+  local development only. The checklist does not allow that exception. The owner
+  must decide.
+  - Severity: `warn`
+
+  **Finding 4**
+  - `/Users/ynskaydan/Desktop/workspace/smart-campaign-composer/frontend/.docker
+  ignore:1-5` with `/Users/ynskaydan/Desktop/workspace/smart-campaign-composer/f
+  rontend/Dockerfile:8`. The same gap is in `/Users/ynskaydan/Desktop/workspace/
+  smart-campaign-composer/backend/.dockerignore` with `/Users/ynskaydan/Desktop/
+  workspace/smart-campaign-composer/backend/Dockerfile:9`.
+  - Rule broken: No secret in the image. Secrets come only from `.env` through
+  `env_file`.
+  - Failure scenario: Neither `.dockerignore` file excludes `.env*`. Vite reads
+  `frontend/.env` and `frontend/.env.local`. If a developer adds
+  `frontend/.env.local` with a token, `COPY --chown=node:node . .` copies it
+  into the `deps` and `dev` image layers. The root `.gitignore` keeps it out of
+  git, so gitleaks (`make secrets`) does not see it. A `backend/.env` goes into
+  the `test-go` build image in the same way.
+  - Severity: `warn`
+
+  I found no other issues. The workflow sets `permissions: contents: read`.
+  `actions/checkout` is pinned to a full commit SHA. The workflow uses no
+  secrets. `fetch-depth: 0` exposes nothing new. No `ARG` or `build.args` holds
+  a secret. The only build arg is `CMD`. The migrate, runtime and frontend final
+  stages set a non-root `USER`. The diff does not change `.env`, `ai-sessions/`
+  or `docs/case.md`. The diff contains no Go, SQL, LLM or Vue code, so the SQL,
+  LLM, delivery and frontend/HTTP sections do not apply.
+
+  BLOCK: 0, WARN: 4
+
+⏺ Everything you asked for is done and verified. Nothing is committed yet; it is
+  waiting for your review.
+
+  1. Positive test of the reviewer: all 5 violations caught
+
+  I committed the 5 violations on throwaway branch tmp-reviewer-test. The
+  reviewer reported BLOCK: 5, WARN: 0:
+
+  ┌──────────────────────────────┬────────┬─────────────────────────────────┐
+  │      Planted violation       │ Caught │       Rule in the report        │
+  ├──────────────────────────────┼────────┼─────────────────────────────────┤
+  │                              │        │ Forbidden SQL pattern (D-03).   │
+  │ fmt.Sprintf SQL with a value │ yes    │ Injection example x' OR '1'='1. │
+  │  (delivery/status.go:12)     │        │  It also noted that this is a   │
+  │                              │        │ second audience query.          │
+  ├──────────────────────────────┼────────┼─────────────────────────────────┤
+  │                              │        │ D-02. Lost-lease scenario with  │
+  │ UPDATE with no lease_version │ yes    │ workers A and B. It also noted  │
+  │  (status.go:20)              │        │ that RowsAffected is not        │
+  │                              │        │ checked.                        │
+  ├──────────────────────────────┼────────┼─────────────────────────────────┤
+  │ Fake sk-ant-api03-… key in a │ yes    │ Secrets item                    │
+  │  fixture                     │        │                                 │
+  ├──────────────────────────────┼────────┼─────────────────────────────────┤
+  │ v-html="body"                │ yes    │ D-05, with an XSS example       │
+  │ (MessagePreview.vue:6)       │        │                                 │
+  ├──────────────────────────────┼────────┼─────────────────────────────────┤
+  │                              │        │ D-09. Cuts SSE after 30 s. It   │
+  │ WriteTimeout: 30s in cmd/api │ yes    │ also saw that the setting       │
+  │                              │        │ contradicts the comment.        │
+  └──────────────────────────────┴────────┴─────────────────────────────────┘
+
+  I did not push the branch. I deleted it and its worktree. gitleaks scanned 8
+  commits, so the planted commit is out of the scan.
+
+  Side finding: gitleaks missed my first fake key. That key did not match the
+  real key format (93 characters followed by AA). A key in the real format was
+  found, and gitleaks exited 1. So the reviewer and gitleaks cover different
+  cases: gitleaks matches exact key formats, and the reviewer reads what the
+  code means.
+
+  2. Reviewer checklist
+
+  New section in .claude/agents/security-reviewer.md:
+
+  Dockerfiles, compose and CI:
+  - Each final image stage runs as a non-root user (USER).
+  - Each image has an exact version tag. No `latest`, no tag without a version.
+  - No secret in a build arg or ENV. No secret value in compose `environment`.
+    Secrets come only from .env through env_file or from CI secrets.
+  - Each GitHub Action is pinned to a full commit SHA.
+  - Each workflow sets `permissions:` to the minimum. Default: contents: read.
+
+  I also changed the agent's description to "Use before every commit that
+  changes code". This matches the new CLAUDE.md rule.
+
+  The new checklist found a gap in my own code: the frontend image ran as root.
+  I fixed it. The image now runs as node, and I confirmed that Vite still serves
+  the page as that user.
+
+  3. CI tools
+
+  ┌──────────┬────────────────────────────────┬─────────────────────────────┐
+  │  Target  │          What it runs          │        Local result         │
+  ├──────────┼────────────────────────────────┼─────────────────────────────┤
+  │ make     │ govulncheck v1.9.0 in the      │ No vulnerabilities. Exit 0. │
+  │ vuln     │ test-go image                  │                             │
+  ├──────────┼────────────────────────────────┼─────────────────────────────┤
+  │ make     │ gitleaks v8.30.1 on the full   │ 8 commits, no leaks. Exit   │
+  │ secrets  │ git history (repo mounted      │ 0. Confirmed it exits 1 on  │
+  │          │ read-only)                     │ a leak.                     │
+  ├──────────┼────────────────────────────────┼─────────────────────────────┤
+  │ make     │ npm audit --audit-level=high   │ 5 moderate findings. Exit   │
+  │ audit    │                                │ 0, as the policy says.      │
+  └──────────┴────────────────────────────────┴─────────────────────────────┘
+
+  CI now uses fetch-depth: 0 and runs make test, make vuln, make secrets and
+  make audit in that order.
+
+  npm audit details: all 5 moderate findings come from one dependency chain.
+  They start at @vue/test-utils 2.5.1, a dev dependency, and continue through
+  js-beautify → editorconfig → glob and minimatch. The advisories are
+  GHSA-3g3m-2fjr-6pw4 (glob) and GHSA-g3hv-75wg-m249 (minimatch, DoS). npm
+  proposes @vue/test-utils@2.4.11, which is a downgrade. I did not change
+  anything. These packages are only in tests and are not in the app build.
+
+  4. Security-reviewer on this diff: BLOCK 0, WARN 4
+
+  The rule says no commit with a BLOCK finding. There is none. Please mark each
+  warning as a true or false positive. My view is in the last column.
+
+  #: 1
+  Finding: The test-go container (build stage) runs as root. It runs go test
+    and the govulncheck download.
+  My view: True. Fix: add a test stage with USER nobody and the Go cache moved
+    to /tmp.
+  ────────────────────────────────────────
+  #: 2
+  Finding: alpine:3.24 and postgres:18.7-alpine are not exact tags. The base
+    image can change between builds.
+  My view: True. Fix: use an exact tag, for example alpine:3.24.x and
+    postgres:18.7-alpine3.24. The stricter option is to pin by digest.
+  ────────────────────────────────────────
+  #: 3
+  Finding: The compose default POSTGRES_PASSWORD=postgres puts a known
+    password in environment.
+  My view: False positive in context. This is a local-only dev stack, and the
+    comment says so. Fix the checklist instead: allow local-only default
+    credentials when a comment marks them. You decide.
+  ────────────────────────────────────────
+  #: 4
+  Finding: Neither .dockerignore excludes .env*. A frontend/.env.local would
+    be copied into the image, and gitleaks would not see it.
+  My view: True. Fix: add .env* to both .dockerignore files.
+
+  After you mark the findings, I will:
+  1. Fix the ones you mark true.
+  2. Run make test and the reviewer again.
+  3. Commit the CI tools, the checklist and the fixes.
+
+✻ Crunched for 19s · done 11:47 PM
+
+⏺ Agent "Review uncommitted CI and Docker changes" finished · 43s
+
+❯ my marks:                                                                     
+  1. true, fix it.                                                              
+  2. true. use exact tags, no digests. digests are harder to read and update.   
+  3. false positive. local-only default credentials are fine when a comment     
+     marks them. update the checklist so it doesn't flag this again.            
+  4. true, fix it.                                                              
+                                                                                
+  npm audit: accept the 5 moderate findings. they're dev-only and the npm fix   
+  is a downgrade. note it for the README known limitations later.               
+                                                                                
+  also check that the web -> frontend rename is complete everywhere: D-11,      
+  CLAUDE.md, compose, Makefile, CI.                                             
+                                                                                
+  then make test, the reviewer again, and commit.                               
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ The rename is complete. Only two matches remain, and both are intended: the
+  D-11 reason line, and generated Vue sample text ("web pages"). Now the fixes:
+
+⏺ Bash(python3 - <<'EOF'
+      import re…)  ⎿  backend/Dockerfile:4:FROM golang:1.27.4-alpine3.24 AS build
+     backend/Dockerfile:12:FROM build AS test
+     backend/Dockerfile:17:FROM build AS compile
+     … +21 lines (ctrl+o to expand)
+  ⎿  Updated .claude/agents/security-reviewer.md +1 -1
+      52  Dockerfiles, compose and CI:
+      53  - [ ] Each final image stage runs as a non-root user (`USER`).
+      54  - [ ] Each image has an exact version tag (`FROM`, compose `ima
+          ge:`). No `latest`, no tag without a version.
+      55 -- [ ] No secret in a build arg (`ARG`, `build.args`) or in `ENV
+         -`. No secret value in compose `environment`. Secrets come only 
+         -from `.env` through `env_file` or from CI secrets.             
+      55 +- [ ] No secret in a build arg (`ARG`, `build.args`) or in `ENV
+         +`. No secret value in compose `environment`. Secrets come only 
+         +from `.env` through `env_file` or from CI secrets. Exception: l
+         +ocal-only default credentials (for example `${POSTGRES_PASSWORD
+         +:-postgres}`) are allowed when a comment marks them as local-on
+         +ly.                                                            
+      56  - [ ] Each GitHub Action is pinned to a full commit SHA.
+      57  - [ ] Each workflow sets `permissions:` to the minimum. Default
+          : `contents: read`.
+      58 
+  ⎿  Updated backend/.dockerignore +2
+      1  **/*.md
+      2  **/.DS_Store
+      3 +# Secrets never go into an image.                               
+      4 +.env*                                                           
+  ⎿  Updated backend/Dockerfile +7 -1
+       8  RUN go mod download
+       9  COPY . .
+      10 
+      11 +# Test image for test-go and make vuln. Runs as non-root.      
+      12 +FROM build AS test                                             
+      13 +ENV HOME=/tmp GOCACHE=/tmp/go-cache                            
+      14 +RUN chown -R nobody:nobody /go /src                            
+      15 +USER nobody                                                    
+      16 +                                                               
+      17  FROM build AS compile
+      18  ARG CMD
+      19  RUN test -n "$CMD" && go build -trimpath -o /out/app ./cmd/${CM
+          D}
+      20 
+      15 -FROM alpine:3.24 AS runtime                                    
+      21 +FROM alpine:3.24.4 AS runtime                                  
+      22  COPY --from=compile /out/app /usr/local/bin/app
+      23  USER nobody
+      24  ENTRYPOINT ["/usr/local/bin/app"]
+  ⎿  Updated backend/Dockerfile.migrate +1 -1
+       5  ENV CGO_ENABLED=0
+       6  RUN go install github.com/pressly/goose/v3/cmd/goose@v3.30.1
+       7 
+       8 -FROM alpine:3.24                                               
+       8 +FROM alpine:3.24.4                                             
+       9  COPY --from=goose /go/bin/goose /usr/local/bin/goose
+      10  COPY db/migrations /migrations
+      11  ENV GOOSE_DRIVER=postgres \
+  ⎿  Updated docker-compose.yml +2 -2
+      21 
+      22  services:
+      23    db:
+      24 -    image: postgres:18.7-alpine                                
+      24 +    image: postgres:18.7-alpine3.24                            
+      25      environment:
+      26        <<: *db-env
+      27        POSTGRES_DB: campaign
+     ...
+      137      build:
+      138        context: ./backend
+      139        dockerfile: Dockerfile
+      140 -      target: build                                           
+      140 +      target: test                                            
+      141      command: ["go", "test", "./..."]
+      142      environment:
+      143        # Only the test database. No variable points to the dev 
+           database.
+  ⎿  … +1 file changed
+     frontend/.dockerignore
+
+⏺ Now I save the npm audit note for the README, then run the checks.
+
+  Ran 1 shell command, wrote 1 memory (ctrl+o to expand)
+
+⏺ All checks pass, and test-go now runs as nobody. Next, the reviewer on the
+  full uncommitted diff:
+
+⏺ security-reviewer(Review uncommitted diff after fixes)
+  ⎿  Backgrounded agent (↓ to manage · ctrl+o to expand)
+
+⏺ The security-reviewer is running. I commit after its report, but only if it
+  has no BLOCK finding.
+
+✻ Sautéed for 1m 37s · done 11:51 PM
+
+› Message from security-reviewer
+  I found no problems in the uncommitted changes. I applied the full checklist
+  from /Users/ynskaydan/Desktop/workspace/smart-campaign-composer/.claude/agents
+  /security-reviewer.md as it is on disk now. I applied the "Dockerfiles,
+  compose and CI" section to all of each infra file, not only to the changed
+  lines. There are no untracked files.
+
+  **Dockerfiles, compose and CI**
+  - **Non-root user (`USER`):**
+    - In `backend/Dockerfile`, the final stages run as `nobody`. These are
+  `runtime` (line 23) and the new `test` stage (line 15). `test-go` now builds
+  `test` (docker-compose.yml:140). The `build` and `compile` stages run as root,
+  but they are only intermediate stages and no compose service targets them.
+    - `backend/Dockerfile.migrate` runs as `nobody` (line 13).
+    - In `frontend/Dockerfile`, `deps` runs as `node` (line 4). `dev` gets this
+  user from `deps`. Both compose targets (`dev` and `deps`) run as non-root.
+  - **Exact version tags:**
+    - Base images: `golang:1.27.4-alpine3.24`, `alpine:3.24.4`,
+  `node:26.13.1-alpine3.24`.
+    - Compose image: `postgres:18.7-alpine3.24`.
+    - Makefile tools: `sqlc/sqlc:1.31.1`, `zricethezav/gitleaks:v8.30.1` and
+  `govulncheck@v1.9.0`.
+    - None uses `latest` or a tag with no version.
+  - **Secrets:**
+    - The only build arg is `CMD`, and its values are command names. The `ENV`
+  lines hold only `CGO_ENABLED`, `HOME`, `GOCACHE` and the `GOOSE_*` paths.
+    - In `docker-compose.yml`, the `${POSTGRES_PASSWORD:-postgres}` defaults
+  fall under the local-only exception. The comment at line 2 marks them as
+  local-only.
+    - `api` and `worker` get secrets only through `env_file: .env` with
+  `required: false`.
+    - The new `.env*` lines in both `.dockerignore` files keep secret files out
+  of the images.
+    - `make secrets` mounts the repo read-only and uses `--redact`.
+  - **Action pinning:** .github/workflows/test.yml:14 pins `actions/checkout` to
+  a full commit SHA.
+  - **Workflow permissions:** .github/workflows/test.yml:7-8 sets `permissions:
+  contents: read`. The added `fetch-depth: 0` and the new `make` steps do not
+  need more.
+
+  **Off-limits files:** The diff does not change `.env`, `ai-sessions/`,
+  `docs/case.md` or `internal/store/`.
+
+  **Sections with nothing to check:** The diff changes no Go, SQL, LLM, delivery
+  or frontend source. So the SQL and segment, LLM, Delivery, and Frontend and
+  HTTP sections had nothing to review. I found no API key, token or `.env`
+  content in the changed files.
+
+  **Files checked:**
+  -
+  /Users/ynskaydan/Desktop/workspace/smart-campaign-composer/backend/Dockerfile
+  - /Users/ynskaydan/Desktop/workspace/smart-campaign-composer/backend/Dockerfil
+  e.migrate
+  -
+  /Users/ynskaydan/Desktop/workspace/smart-campaign-composer/frontend/Dockerfile
+  -
+  /Users/ynskaydan/Desktop/workspace/smart-campaign-composer/docker-compose.yml
+  - /Users/ynskaydan/Desktop/workspace/smart-campaign-composer/.github/workflows
+  /test.yml
+  - /Users/ynskaydan/Desktop/workspace/smart-campaign-composer/Makefile
+  - /Users/ynskaydan/Desktop/workspace/smart-campaign-composer/backend/.dockerig
+  nore
+  - /Users/ynskaydan/Desktop/workspace/smart-campaign-composer/frontend/.dockeri
+  gnore
+
+  No findings
+
+  BLOCK: 0, WARN: 0
+
+⏺ No BLOCK finding. I commit.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Agent "Review uncommitted diff after fixes" finished · 34s
+
+⏺ I fixed the three findings you marked true and changed the checklist for the
+  false positive. make test, make vuln, make secrets and make audit all pass.
+  The second security-reviewer run found no findings (BLOCK: 0, WARN: 0). I
+  committed the work as 43e26a9.
+
+  Fixes:
+  1. Go test container as root: I added a test stage to backend/Dockerfile that
+     runs as nobody. test-go and make vuln now use it. I confirmed that id -un
+     in the container returns nobody.
+  2. Image tags: the tags are now exact, with no digests. alpine:3.24 is now
+     alpine:3.24.4, in backend/Dockerfile and Dockerfile.migrate.
+     postgres:18.7-alpine is now postgres:18.7-alpine3.24.
+  3. Default password (false positive): the checklist now allows local-only
+     default credentials when a comment marks them. The second review applied
+     this rule to the compose file and did not flag it.
+  4. .env files in images: both .dockerignore files now exclude .env*.
+
+  npm audit: I accepted the 5 moderate findings. I saved a note for the README
+  known-limitations section, with the dependency chain, the advisory IDs and the
+  reason.
+
+  Rename check: no web/ reference is left in D-11, CLAUDE.md, compose, the
+  Makefile or CI. Only two matches remain:
+  - The D-11 reason line, which mentions web/ on purpose.
+  - The text "web pages" in a generated Vue sample component.
+
+  Also, the "AI contribution" part of D-11 still says that AI's first guess had
+  frontend/ and that you gave the planned layout. That is a correct record of
+  what happened, so I did not change it.
+
+  Results before the commit:
+
+  ┌───────────────────────┬─────────────────────────────────────────────────┐
+  │         Check         │                     Result                      │
+  ├───────────────────────┼─────────────────────────────────────────────────┤
+  │ make test             │ Go ok, Vitest 1/1 passed                        │
+  ├───────────────────────┼─────────────────────────────────────────────────┤
+  │ make vuln             │ No vulnerabilities                              │
+  ├───────────────────────┼─────────────────────────────────────────────────┤
+  │ make secrets          │ 8 commits scanned, no leaks                     │
+  ├───────────────────────┼─────────────────────────────────────────────────┤
+  │ make audit            │ Exit 0 (5 moderate, accepted)                   │
+  ├───────────────────────┼─────────────────────────────────────────────────┤
+  │ Full docker compose   │ All services healthy or exited 0. /healthz      │
+  │ up                    │ returns ok.                                     │
+  ├───────────────────────┼─────────────────────────────────────────────────┤
+  │ security-reviewer     │ No findings                                     │
+  └───────────────────────┴─────────────────────────────────────────────────┘
+
+  The branch skeleton-project now has 5 commits ahead of main:
+  43e26a9 ci: add vuln, secrets and audit checks; harden images
+  3f52f66 docs: add pre-commit rule to CLAUDE.md
+  a815118 refactor: rename web/ to frontend/
+  76a97d8 fix: remove mockprovider host port
+  fb950e2 chore: add project skeleton (compose, Makefile, CI)
+
+  CI has still not run. Run git push -u origin skeleton-project, then check the
+  result with gh run list --branch skeleton-project.
+
+✻ Churned for 11m 17s · done 11:51 PM
+
+※ recap: The project skeleton is done and committed on skeleton-project: compose stack, make test, CI with security checks, and a reviewed, hardened setup. Next, push the branch with git push -u origin skeleton-project and check the CI run. (turn off recaps in /config)
+
+❯ add a "Known limitations" section to README.md now, with the npm audit note   
+  from your memory. one or two lines. docs-only commit.                         
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Write(README.md)
+  ⎿  Wrote 6 lines to README.md
+      1 # Smart Campaign Composer
+      2 
+      3 ## Known limitations
+      4 
+      5 - `npm audit` reports 5 moderate findings in dev/test dependencie
+        s only (`@vue/test-utils` → js-beautify → editorconfig → glob GHS
+        A-3g3m-2fjr-6pw4, minimatch GHSA-g3hv-75wg-m249).
+      6   They are accepted: they are not in the app build, and the npm f
+        ix is a downgrade. `make audit` fails only on high or critical.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ I added the section and committed it as a48bdb0 docs: add known limitations to
+  README on skeleton-project. It is a docs-only commit, so I skipped the
+  review.
+
+  README.md was empty, so I also added a title line, # Smart Campaign Composer,
+  above the new section. The section text is:
+
+  ## Known limitations
+
+  - `npm audit` reports 5 moderate findings in dev/test dependencies only
+  (`@vue/test-utils` → js-beautify → editorconfig → glob GHSA-3g3m-2fjr-6pw4,
+  minimatch GHSA-g3hv-75wg-m249).
+    They are accepted: they are not in the app build, and the npm fix is a
+  downgrade. `make audit` fails only on high or critical.
+
+  The README now holds this note, so I removed it from my saved memory.
+
+  The branch is now 6 commits ahead of main. CI has not run yet. Push with git 
+  push -u origin skeleton-project.
+
+✻ Baked for 13s · done 11:56 PM
+
+❯ Could you also write very very simple README.md file since compherensive      
+  README writing is not todays topic                                            
+
+⏺ Write(README.md)
+  ⎿  Added 37 lines
+       1  # Smart Campaign Composer
+       2 
+       3 +A marketer writes a campaign brief. Claude suggests the audienc
+         +e and the SMS and email text. A human approves. The system send
+         +s the messages to a mock provider and shows delivery live.     
+       4 +                                                               
+       5 +Status: skeleton. The services start, but they do not have feat
+         +ures yet.                                                      
+       6 +                                                               
+       7 +## Requirements                                                
+       8 +                                                               
+       9 +- Docker with Docker Compose v2.24 or later.                   
+      10 +- Make.                                                        
+      11 +                                                               
+      12 +## Quick start                                                 
+      13 +                                                               
+      14 +```sh                                                          
+      15 +docker compose up --build                                      
+      16 +```                                                            
+      17 +                                                               
+      18 +- API: http://localhost:8080/healthz                           
+      19 +- Frontend: http://localhost:5173                              
+      20 +                                                               
+      21 +No `.env` is necessary. To use the real Claude API, copy `.env.
+         +example` to `.env` and set `ANTHROPIC_API_KEY`.                
+      22 +                                                               
+      23 +## Commands                                                    
+      24 +                                                               
+      25 +| Command | What it does |                                     
+      26 +|---|---|                                                      
+      27 +| `make test` | Go and frontend tests, in Docker |             
+      28 +| `make vuln` | Go vulnerability check (govulncheck) |         
+      29 +| `make secrets` | Secret scan of the git history (gitleaks) | 
+      30 +| `make audit` | npm audit, fails on high or critical |        
+      31 +| `make migrate` | App database migrations (goose) |           
+      32 +| `make down` | Stop the stack |                               
+      33 +                                                               
+      34 +## Docs                                                        
+      35 +                                                               
+      36 +- `docs/case.md`: case brief (Turkish).                        
+      37 +- `DECISIONS.md`: design decisions D-01 … D-11.                
+      38 +- `CLAUDE.md`: rules for AI-assisted work in this repo.        
+      39 +                                                               
+      40  ## Known limitations
+      41 
+      42  - `npm audit` reports 5 moderate findings in dev/test dependenc
+          ies only (`@vue/test-utils` → js-beautify → editorconfig → glob
+           GHSA-3g3m-2fjr-6pw4, minimatch GHSA-g3hv-75wg-m249).
+
+⏺ One sentence claims too much: no code reads the API key yet. I fix it.
+
+⏺ Update(README.md)
+  ⎿  Added 1 line, removed 1 line
+      18  - API: http://localhost:8080/healthz
+      19  - Frontend: http://localhost:5173
+      20 
+      21 -No `.env` is necessary. To use the real Claude API, copy `.env.
+         -example` to `.env` and set `ANTHROPIC_API_KEY`.                
+      21 +No `.env` is necessary. Without an API key, the app will use a 
+         +mock LLM. When the LLM features exist, copy `.env.example` to `
+         +.env` and set `ANTHROPIC_API_KEY` to use the real Claude API.  
+      22 
+      23  ## Commands
+      24 
+
+⏺ I wrote a simple README.md. It is not committed yet.
+
+  It has these sections:
+  - Title and one-line description. The marketer writes a brief, Claude suggests
+    the audience and the text, a human approves, and the system sends and shows
+    delivery live.
+  - Status. It says the project is a skeleton: the services start, but they have
+    no features yet.
+  - Requirements. Docker with Compose v2.24 or later, and Make. Compose v2.24 is
+    the first version that accepts the optional .env we use.
+  - Quick start. docker compose up --build, plus the API /healthz URL
+    (port 8080) and the frontend URL (port 5173). It says no .env is needed. It
+    also says that later, when the LLM features exist, you copy .env.example to
+    .env and set the key.
+  - Commands. A table of make test, vuln, secrets, audit, migrate and down.
+  - Docs. Pointers to docs/case.md, DECISIONS.md and CLAUDE.md.
+  - Known limitations. The npm audit note, unchanged.
+
+  Should I commit it? It is docs-only, so it needs no review.
+
+✻ Sautéed for 17s · done 11:57 PM
