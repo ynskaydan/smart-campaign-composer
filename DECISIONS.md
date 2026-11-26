@@ -1,0 +1,554 @@
+# DECISIONS
+
+Architecture Decision Records for Smart Campaign Composer.
+
+Format of each entry: Context, Options, Decision, Why, Consequences, AI contribution.
+
+"AI" means Claude (Claude Code session). "Owner" means the developer.
+The session exports are in `ai-sessions/`.
+
+---
+
+## D-01 Technology
+
+**Status:** Accepted.
+
+### Context
+The case requires Vue.js for the frontend and Go or PHP for the backend.
+The database, queue and libraries are the developer's choice.
+The worker, rate limiter and live dashboard need concurrency and streaming.
+
+### Options
+- Backend: Go or PHP.
+- SQL access: sqlc only, sqlc + squirrel, or sqlc + a compiler written by hand.
+- Live transport: polling, SSE or WebSocket.
+- Model: fixed in code, or from configuration.
+
+### Decision
+- Backend: Go. HTTP: `net/http` + `chi`.
+- Database: PostgreSQL. Access: `pgx` + `sqlc` for static queries.
+- Segment compiler: written by hand, with a placeholder counter. No query builder.
+- Migrations: `goose`, in a separate `migrate` service (D-09).
+- LLM: `anthropic-sdk-go` **v2.15.0** (pinned), behind an `LLMClient` interface. A mock implementation is used in tests and when no API key is set.
+- Model: from `ANTHROPIC_MODEL`. Default: `claude-sonnet-5-5`. `.env.example` contains both `ANTHROPIC_API_KEY` and `ANTHROPIC_MODEL`.
+- `ANTHROPIC_MODEL` is checked against an allowlist: `claude-sonnet-5-5`, `claude-opus-5-5`. Any other value fails at startup.
+- Frontend: Vue 3 + Vite + TypeScript + Pinia. Tests: Vitest.
+- Live updates: SSE.
+
+### Why
+- The worker and rate limiter model fits goroutines.
+- sqlc gives compile-time type checks for static queries.
+- The segment compiler emits fixed SQL fragments per predicate. A query builder adds little value there.
+- The safety comes from the allow list and placeholders, not from a library.
+- SSE is one-way (server to client). The dashboard needs only that direction.
+- Model choice is configuration, not code.
+- The allowlist stops an untested model from running silently.
+
+### Consequences
+- There are two query styles: sqlc for static queries, the compiler for dynamic queries.
+- The fan-out `INSERT ... SELECT` is dynamic. It uses the compiler, not sqlc. It needs its own tests.
+- The mock LLM must be visible in the UI and in `/readyz` (D-09).
+- Verified in SDK source v2.15.0 (`message.go`, commit `548df0f`): `OutputConfigParam` has `Format JSONOutputFormatParam` and `Effort OutputConfigEffort`. `JSONOutputFormatParam` has `Schema map[string]any`. Streamed text arrives as `TextDelta{Text}`.
+- The model is configurable, but some request parameters are not valid on every model. Requests send only parameters valid on both allowlisted models (D-05).
+- A new model needs an allowlist change and a test run.
+
+### AI contribution
+- AI listed "Go or PHP" and the live transport (polling, SSE, WebSocket) as open questions. The owner selected the stack.
+- The first version of this decision included squirrel. The reason given was "segment queries are dynamic, so squirrel is necessary".
+- AI said this reason was wrong: dynamic queries make *a compiler* necessary, not squirrel. AI gave counterpoints for keeping squirrel.
+- The owner removed squirrel and agreed that the original reason was wrong.
+- AI verified the SDK types. The owner chose the pinned version, the model configuration and the allowlist.
+
+---
+
+## D-02 Delivery queue
+
+**Status:** Accepted.
+
+### Context
+Delivery must be asynchronous. Idempotency and retry are required. The rate limit is 100 msg/s per channel.
+
+### Options
+- Q1: PostgreSQL table with `FOR UPDATE SKIP LOCKED`.
+- Q2: Redis (Streams or asynq) + PostgreSQL for state.
+- Q3: Dedicated broker (RabbitMQ; alternatives NATS JetStream, Kafka).
+
+Claim model inside Q1:
+- (a) Keep the row lock open during the provider HTTP call.
+- (b) Lease: a short claim transaction sets `lease_until`, commits, then makes the HTTP call. A reaper releases expired leases.
+
+### Decision
+- Q1, with claim model (b).
+- The claim transaction sets `lease_until = now + http_timeout + margin` and increments `lease_version` (bigint on the row).
+- HTTP client timeout: 5 s. Lease: 30 s.
+- **Lease fencing.** Every status change of a claimed row uses `WHERE id = ? AND lease_version = ?`.
+- **Lease lost.** A fenced update that changes 0 rows means the lease was lost. The worker logs it and drops the result. It changes nothing.
+- Prometheus counters change only when the fenced update changes 1 row.
+- The reaper releases expired leases.
+- **Invariant:** `lease_version` increments on every ownership change: claim, reaper release, and graceful-shutdown release. Fencing depends on this one rule.
+- A retry is safe because the idempotency key does not change (D-07).
+- The migration path to Q2/Q3 for millions of messages is documented in README.
+
+### Why
+- One infrastructure component.
+- Delivery state and the queue change in one transaction. There is no dual write.
+- The unique constraint gives idempotency directly.
+- Q1 is sufficient for 100 msg/s per channel.
+- Claim model (a) holds one database connection per in-flight message. At 100 msg/s and 1 s latency, that is about 100 connections per channel.
+- A worker can outlive its lease (GC pause, slow database write, CPU starvation). Without fencing, the reaper releases the row, a second worker claims it, and both workers write a status.
+- One version rule for every ownership change keeps fencing in one mechanism. An extra `status = 'in_flight'` condition would split it into two.
+
+### Consequences
+- The reaper is a required component. Without it, a worker crash leaves rows in `in_flight` forever.
+- Polling adds database load. This is acceptable at seed scale (D-10).
+- A worker crash after the provider call and before the status write causes a retry. D-07 makes that retry safe.
+- Fencing protects the row state. It does not stop the stale worker's HTTP call. The provider idempotency key (D-07) stops the duplicate delivery: the second call gets a replay `200`.
+- Dashboard counts come from `GROUP BY status` on delivery rows, not from incremental counters. A lost lease cannot double-count.
+- A version counter needs no UUID generation and makes the claim order visible in the row.
+- If a release did not change `lease_version`, the stale worker's update would still match `WHERE id = ? AND lease_version = ?` until the next claim. The invariant prevents this.
+
+### AI contribution
+- AI proposed Q1, Q2 and Q3 with trade-offs. The owner selected Q1.
+- AI found that D-02 did not choose between claim models (a) and (b), and that (a) exhausts the connection pool. The owner selected (b).
+- AI raised the missing HTTP client timeout. The owner set the values (5 s, 30 s).
+- **Missed by AI.** AI proposed lease + reaper without fencing. The owner found the stale-worker race and added lease fencing.
+- AI raised the double-count risk of a lost lease. The owner chose dashboard counts from `GROUP BY status`.
+- AI proposed "lease lost" handling, Prometheus counters only on a 1-row change, and a unique token per claim (UUID or counter). The owner accepted the first two and chose a `lease_version` counter.
+- AI found the reaper gap while applying the `lease_version` decision and gave two fixes. The owner chose the increment on release and wrote the invariant for all ownership changes.
+
+---
+
+## D-03 Segment rule and validation
+
+**Status:** Accepted.
+
+### Context
+Claude produces a segment rule from the brief. LLM output must never run as SQL.
+Consent per channel must be enforced.
+
+### Options
+- S1: Closed JSON rule language, compiled to parameterized SQL.
+- S2: Fixed catalog of segment templates with parameters.
+- S3: Expression language with a real parser (CEL, or a SQL WHERE parser with an AST allow list).
+
+Call mechanism:
+- M1: Forced `tool_choice` + `strict: true`. Valid only on models that accept forced tool use. Claude Opus 5.5, Sonnet 5.5, Fable 5.1/5.2 and Mythos 5.1/5.2 reject it with a 400 error.
+- M2: `tool_choice: auto` + `strict: true` + an instruction naming the tool. The backend checks that a call was made and retries if not.
+- M3: Structured outputs (`output_config.format`) with no tool.
+
+### Decision
+- S1 with domain predicates, not raw columns.
+- Call mechanism: **M3, structured outputs.**
+- Predicate `abandoned_cart{days}`. Meaning: the user has at least one `cart_add` in the last N days, and no `purchase` after the latest `cart_add`.
+- City comes from a fixed enum list. Only relative dates are allowed.
+- The output schema has an `unsupported` branch with a reason. If the model returns it, the UI shows the reason and no rule.
+- An empty rule is blocked. At least 1 predicate is required.
+- The readable rule text is generated by the backend from the rule tree, not by the LLM.
+- The backend adds the consent filter. The LLM does not control consent.
+- The 0-recipient check runs in the approval transaction on the created rows. One channel with 0 rows: warning, and that channel is dropped. All channels with 0 rows: block.
+- More than 50% of the users who have consent on that channel: warning.
+- The segment call does not stream. Effort: `medium`. No `thinking` parameter (D-05).
+- Index on `events (user_id, type, occurred_at)`.
+
+### Why
+- LLM output never becomes SQL.
+- Domain predicates reduce the space for semantic errors. They give most of the safety of S2 with part of the flexibility of S1.
+- One combined predicate removes the ambiguity of a `ref` between two predicates.
+- Structured outputs are the feature built for schema-conformant JSON. The system does not need tool semantics.
+- M3 works on the models that reject forced tool use.
+- The `unsupported` branch lets the model refuse. Without it, the model must pick the nearest valid rule.
+- A rule text written by the LLM can disagree with the rule it produced. Text generated from the tree cannot disagree.
+- Consent is a rule that the LLM must not control.
+- Effort `medium`: correctness matters, the call does not stream, and the latency is acceptable.
+
+### Consequences
+- New kinds of briefs need new predicates in code.
+- The 50% warning does not catch every semantic error (for example, an inverted condition at 20%). The human check of the generated rule text and the count is the main guard.
+- Verified: structured outputs and strict tool use share one JSON Schema subset. `minLength`, `maxLength`, `minimum`, `maximum`, `oneOf` and recursive schemas are not supported and return a 400. The backend checks `days` bounds and enum membership.
+- The output is a discriminated union: `kind: "rule"` or `kind: "unsupported"`, using `anyOf`.
+- Verified: `anyOf` is not allowed in the same schema object as `type` or `properties`. The `anyOf` must be in its own schema object, for example the value of a `result` property. A root-level `anyOf` is not verified in the docs. An integration test confirms that the API accepts the schema. (Accepted by the owner.)
+- Verified: the output can fail to match the schema when `stop_reason` is `refusal` or `max_tokens`.
+- **`stop_reason` check before parsing.** Any value other than `end_turn` means no parse. `refusal`: the UI shows the reason. `max_tokens`: an error that does not use a repair attempt.
+
+### AI contribution
+- AI proposed S1, S2 and S3 with trade-offs. The owner selected S1 and added domain predicates, the city enum, relative dates only, the 0-recipient block, the 50% warning and the backend consent filter.
+- AI found that a forced call removes the "cannot express" path. The owner added the `unsupported` branch.
+- AI found the ambiguity of `no_event_after{ref}` and suggested considering one combined `abandoned_cart{days}` predicate. The owner adopted it and wrote the exact meaning.
+- AI found: the 50% warning misses an inverted rule; the denominator was undefined; an empty rule selects everyone; the 0-recipient check ran at two times. The owner accepted these and chose the denominator, the empty-rule block and the per-channel drop rule.
+- AI proposed backend-generated rule text and the events index. The owner accepted both.
+- **Correction.** In review round 2, AI said "a forced tool_choice is not compatible with extended thinking". Verification showed this is true only for manual extended thinking (`thinking.type: "enabled"`).
+- **Missed in review, found in verification.** AI did not see during the review that current models reject a forced `tool_choice` (400). AI listed M1, M2 and M3. The owner chose M3.
+- The owner chose effort `medium` for the segment call.
+- AI proposed the `kind` discriminator and the `stop_reason` check. The owner accepted both, chose `anyOf`, and defined the handling of `refusal` and `max_tokens`.
+
+---
+
+## D-04 SMS length
+
+**Status:** Accepted.
+
+### Context
+The case says: SMS at most 160 characters. Turkish characters (`ş ğ ı İ`) are not in the GSM-7 basic set and force UCS-2 (70 characters per segment).
+`{{first_name}}` changes the length per recipient.
+
+### Options
+- Count runes, GSM-7 septets or bytes.
+- Check the template only, or the rendered message.
+- Estimate the name length, or use real audience data.
+
+### Decision
+- The limit is 160 runes.
+- The UI shows the encoding (GSM-7 or UCS-2) and the segment count as a warning.
+- The segment estimate counts GSM-7 extension characters (`€ [ ] { }` and others) as 2.
+- The limit is checked at two points: at generation, on the template; at approval, with the longest `first_name` in the audience.
+- An empty `first_name` uses a fallback value.
+- Grapheme counting is out of scope.
+
+### Why
+- The case says 160 characters. The system obeys that rule as written.
+- The marketer must see the real cost of UCS-2.
+- The audience is known at approval, so the check uses real data, not an estimate.
+
+### Consequences
+- A message of 160 runes with Turkish characters is valid, but costs 3 UCS-2 segments. The UI warning shows this.
+- Emoji with ZWJ count as several runes. The limit check is stricter than the visible length.
+
+### AI contribution
+- AI raised the encoding question (GSM-7 vs. UCS-2) and the question of checking before or after personalization.
+- AI raised GSM-7 extension characters and grapheme counting (F13). The owner decided the estimate rule and put graphemes out of scope.
+- The check with the longest `first_name` in the audience is the owner's idea. AI did not propose it.
+
+---
+
+## D-05 Content generation and validation
+
+**Status:** Accepted.
+
+### Context
+Claude writes SMS and email content. Output must be structured and validated in the backend.
+The LLM can change facts (discount value), invent URLs, or use unknown variables.
+
+### Options
+- Validate schema only, or schema + facts.
+- Free text, or separate fact fields.
+- Unlimited repair loop, a fixed repair budget, or no repair.
+- After the repair budget: hard error, or a review state.
+- Thinking control: send no `thinking` parameter and set only effort; map `thinking` per model; or make thinking and effort configuration values.
+
+### Decision
+- Content uses structured outputs (`output_config.format`) with an output schema.
+- Claude returns facts in separate fields (for example `discount_percent`).
+- The backend checks that the content contains this value and no other percentage or URL.
+- Accepted formats of the value: `%30`, `30%`, `yüzde 30`.
+- A different percentage in LLM output: block, then repair. In a human edit: warning only.
+- Only allowed variables.
+- Validation errors go back to Claude. Maximum 2 repair attempts.
+- An API error (for example 429 or 529) does not use a repair attempt (F8).
+- The Claude call passes the request context. A closed tab cancels the call (F7).
+- **Repair budget exhausted: state `needs_review`.** The UI shows the last output with the validation errors marked. The marketer edits by hand (same validator) or regenerates with feedback. The approve button stays disabled.
+- The email body is plain text. The backend escapes it into an HTML template.
+- LLM output is never rendered with `v-html`.
+- The JSON streams as text deltas. The backend parses partial JSON and sends per-field SSE events.
+- Streaming is for UX only. The approve button stays disabled until the content is valid.
+- Text edited by the marketer passes the same validator.
+- **Thinking control.** Requests do not send the `thinking` parameter. They send only `output_config.effort`. Manual extended thinking (`budget_tokens`) is not used.
+- Content call: effort `low`. Segment call: effort `medium` (D-03).
+- An integration test confirms that structured output streams as `text_delta`.
+
+### Why
+- Schema validation does not catch semantic errors.
+- Separate fact fields make the facts checkable.
+- The repair limit prevents an endless loop.
+- `needs_review` keeps the work. The marketer does not start again after a failed repair.
+- A marketer can write "%100 memnuniyet" on purpose, so a human edit gets a warning, not a block.
+- `v-html` with LLM output is an XSS path.
+- Text deltas are simpler to parse than tool input deltas.
+- Effort is one parameter that works on both allowlisted models at all levels. There is no 400 risk from a model-specific `thinking` value.
+- Effort `low` for content: the call streams and the user sees the latency. Validation and repair catch errors.
+
+### Consequences
+- The fact check depends on regex patterns for Turkish number formats. These need table-driven tests.
+- Strict schemas cannot enforce the 160 or 80 character limits (`maxLength` is not supported). The backend validator is the only length check.
+- Verified: structured outputs "stream like normal responses" (docs, "Feature compatibility"). The docs do not say directly that the JSON arrives as `text_delta`. This follows from the output being a normal text block. The integration test confirms it.
+- Thinking stays on (adaptive) on both models. Effort controls its depth. The measured latency per model goes into README.
+- With thinking on, the stream can contain `thinking` blocks before the text block. The partial parser reads only the text block.
+- `refusal` or `max_tokens` can produce output that does not match the schema. The backend checks `stop_reason` first, with the same rules as D-03.
+
+**Thinking facts, verified in the live docs:**
+
+| Model | `type: "disabled"` | Turn off up-front thinking | Effort levels | Default effort |
+|---|---|---|---|---|
+| Claude Sonnet 5.5 | 400 error | `thinking: {type: "between_tools"}`, only at effort `high` or below | all five | `high` |
+| Claude Opus 5.5 | 400 error | Not possible ("Always on") | all five | `medium` |
+
+Sources: "Thinking troubleshooting" (per-model table, error texts) and "Effort" ("Recommended effort levels").
+
+### AI contribution
+- AI raised hallucinated facts, unknown variables and the repair loop with a maximum count.
+- The owner designed the separate fact fields, the "no other percentage or URL" rule, the repair budget of 2, the plain-text body and the `needs_review` state.
+- AI found the partial-JSON problem of streaming. The owner chose per-field SSE events, and later structured outputs with text deltas.
+- AI found the format variants and the "%100 memnuniyet" false rejection (F12). The owner chose the three formats and the block/warning split.
+- AI raised F7, F8 and F9. The owner accepted them and resolved F9 with `needs_review`.
+- The XSS risk in the email preview (`v-html`) was found by the owner. AI missed it.
+- **Source correction.** The earlier thinking facts came from the SDK reference bundled with Claude Code. The owner asked for live-doc verification. The live docs confirm them. They also add that `between_tools` is limited to effort `high` or below.
+- AI found that the thinking parameter is model-specific and listed three options. The owner chose "effort only", the effort levels per call and the allowlist (D-01).
+- AI proposed the `text_delta` integration test. The owner accepted it.
+
+---
+
+## D-06 Approval and snapshot
+
+**Status:** Accepted.
+
+### Context
+The marketer approves the audience and the content. A double click or two tabs can dispatch twice.
+Data and consent can change between approval and send.
+
+### Options
+- Freeze the audience at approval, or evaluate it again at send time.
+- Allow edits after approval, or not.
+- Stale preview: show the real count after approval, or block above a threshold.
+
+### Decision
+- At approval, all delivery rows are created in one transaction.
+- Optimistic locking on the campaign state.
+- **Stale preview.** The approve request carries `expected_count`. The server compares it with the real row count inside the approval transaction. Any difference returns `409` and rolls back. The UI shows the new count and asks for approval again.
+- Consent is checked again at send time.
+- "Last 30 days" is calculated at approval in the `Europe/Istanbul` timezone.
+- Content cannot be edited after approval. Only cancel is supported.
+- Cancel stops unclaimed rows. In-flight rows complete.
+- Terminal condition: no rows in `pending`, `in_flight` or `retry_scheduled`.
+- The approval record stores who approved and when.
+
+### Why
+- What the marketer approved is what gets sent.
+- The marketer approves the real count.
+- Exact match is the simplest and strictest rule. Seed data is static, so a false `409` is unlikely.
+- A user who opts out after approval is still protected.
+- Optimistic locking stops a second dispatch on a double click.
+
+### Consequences
+- One transaction for all rows is acceptable at seed scale. At millions it needs batching (D-10).
+- A cancel does not stop messages already in flight.
+- At scale, data changes between preview and approval. An exact match then causes frequent `409` responses. A tolerance is needed at scale (D-10).
+
+### AI contribution
+- AI raised snapshot timing, timezone, double dispatch, edits during send, cancel semantics, stale preview (F15) and the terminal condition (F10).
+- AI listed "a user opts out during the send" as a risk. AI did not propose a mitigation. The owner specified the re-check at send time.
+- The owner chose optimistic locking, the timezone, the no-edit rule and the `expected_count` + 409 mechanism. AI proposed the cancel semantics; the owner accepted them.
+- AI found that a percentage rule fails for small counts. The owner removed the 10% rule and chose an exact match.
+
+---
+
+## D-07 Idempotency
+
+**Status:** Accepted.
+
+### Context
+The case says: the same message is not sent to the same person twice.
+Queues are at-least-once. A provider timeout is ambiguous: the message may have been delivered.
+
+### Options
+- At-least-once (retry on ambiguity) or at-most-once (no retry on ambiguity).
+- Key as a hash or as a readable string.
+- Key scope: per campaign, or across campaigns.
+- Provider key storage: memory, or persistent.
+
+### Decision
+- Key: `c{campaign_id}:u{user_id}:{channel}`, for example `c42:u1001:sms`. Unique constraint in the database.
+- The same key is sent to the provider.
+- A duplicate key at the provider returns `200` with the original `message_id` and the header `Idempotent-Replayed: true`. The worker maps it to `SENT`.
+- On an ambiguous result (timeout), retry with the same key: at-least-once delivery + an idempotent receiver.
+- **Provider key storage.** The mock provider stores keys in its own persistent store: a separate database in the same PostgreSQL instance. Retention: 24 hours. It shares no tables with the main app.
+- Fan-out removes duplicate recipients. Phone is normalized to E.164. Email is lowercase and trimmed.
+- On a duplicate, the lowest `user_id` is kept and its `first_name` is used.
+- One opt-out among the duplicate records blocks the send.
+- "Same message" means same campaign + user + channel. Cross-campaign dedupe is out of scope.
+
+### Why
+- No retry on a timeout means a lost message. A lost message is worse than a duplicate.
+- The provider key stops the duplicate.
+- A persistent key store allows a restart test and makes the mock behave like a real external service.
+- A readable key is easier to debug than a hash, and the composite unique constraint already enforces uniqueness.
+- The conservative consent rule protects a person who opted out on any record.
+
+### Consequences
+- Key retention (24 h) is longer than the retry budget (15 min, D-08). A retry always finds its key.
+- Not all real providers support idempotency keys. With such a provider, the duplicate risk is accepted. This is documented.
+- A cloned campaign gets a new key. The same person can receive the same text again.
+
+### AI contribution
+- AI raised the key definition and the duplicate-vs-lost trade-off. The owner chose at-least-once with an idempotent receiver.
+- AI found the conflict between D-07 and D-08: a duplicate rejected with a 4xx would be marked as a permanent failure. The owner designed the `200` + `Idempotent-Replayed` response.
+- AI raised the dedupe tie-break, the consent conflict and normalization. The owner decided all three rules.
+- AI proposed the readable key. The owner accepted it.
+- AI raised key storage in the mock and cross-campaign duplicates. The owner chose the persistent store with 24 h retention and put cross-campaign dedupe out of scope.
+
+---
+
+## D-08 Rate limit and retry
+
+**Status:** Accepted.
+
+### Context
+At most 100 msg/s per channel. The mock provider returns 5xx, 429 and delays.
+
+### Options
+- Limiter: fixed window, sliding window or token bucket.
+- Scope: per process or global.
+- Retry-After: per message or per channel.
+- Retry budget: number of attempts, time, or both.
+
+### Decision
+- Global limit per channel. Retries count toward it.
+- Token bucket (`golang.org/x/time/rate`) at **95/s**, burst size 1.
+- The rate test measures at the **mock provider**, because the contract applies there. Assertion: at most 100 requests in any 1-second window.
+- Per channel: one dispatcher goroutine takes tokens; a pool of N goroutines makes the HTTP calls.
+- One active dispatcher per channel across instances: PostgreSQL advisory lock (leader election).
+- On 429: pause the whole channel bucket until `Retry-After`. Parse seconds and HTTP date. Cap at 5 minutes.
+- 5xx and timeout: retry. **No attempt count.** The only limit is a time budget of 15 minutes per message.
+- The budget starts at the first 5xx or timeout failure of the message, not at row creation.
+- Column `deadline_at`, set once at the first failure: `deadline_at = COALESCE(deadline_at, now() + interval '15 minutes')`. No separate start column.
+- A 429 does not start the budget. 429 pauses after the budget has started count toward it.
+- If the next backoff ends after the deadline, one final attempt is scheduled at the deadline. The row does not fail early.
+- Exponential backoff with full jitter. Floor 1 s, cap 60 s.
+- After an outage, rows are processed in `next_attempt_at` order. No extra rule for load during an outage.
+- Other 4xx: permanent failure. Exception: the idempotent replay in D-07 returns `200`.
+
+### Why
+- The contract is 100/s at the provider. 95/s leaves a margin for timing variance between token issue and arrival.
+- If retries do not count, the real rate goes above 100/s.
+- A token bucket with burst size 1 cannot exceed rate + 1 in any 1-second window at token issue.
+- One synchronous dispatcher limits throughput to 1 / latency. The pool removes that limit.
+- A 429 means the provider is overloaded as a whole. A per-message pause does not reduce the load.
+- An attempt count ends retries after about 1 minute. A 2-minute outage then fails messages. A time budget covers the outage.
+- Jitter prevents a thundering herd after an outage.
+- The advisory lock keeps the "one infrastructure component" rule of D-02.
+- A budget that starts at row creation can expire rows at the end of a large backlog before their first attempt (100 000 rows at 95/s ≈ 17.5 min).
+- A 429 is not the message's fault, so it does not start the budget.
+- A final attempt at the deadline uses the full budget.
+- During an outage, new messages fail too, so a separate rule for new messages adds no value.
+
+### Consequences
+- The mock provider records the request time at arrival, before its injected delay. Otherwise the test measures the delay, not the rate.
+- **Known limitation.** 429 pauses after the budget has started count toward it. Each pause is at most 5 minutes, so a 429 storm can use up a message's budget.
+- During an outage, all affected rows retry about every 30 s (mean of full jitter at the 60 s cap). The limiter caps the total at 95/s.
+- A message that always gets a 5xx retries for 15 minutes (about 20 attempts). No circuit breaker (out of scope).
+- `COALESCE` makes the update idempotent. A second failure does not move the deadline.
+- Fairness between campaigns is out of scope. One large campaign can use all the capacity.
+
+### AI contribution
+- The owner designed the token bucket, the global scope, the retry counting, the backoff and the error classes.
+- AI found that the claim "a token bucket does not burst at a window edge" was false for a large burst size. The owner set burst size 1 and the unit test.
+- AI found the throughput limit of a single synchronous dispatcher. The owner added the goroutine pool.
+- AI found that a per-message Retry-After does not reduce load, and that Retry-After can be an HTTP date or exceed the cap. The owner chose the channel pause, both formats and the 5-minute cap.
+- AI found that the first retry budget (5 attempts) was too short for an outage.
+- **Missed by AI.** The owner's revision (6 attempts + 15 minutes) still ended in about 1 minute. AI noted the duration in the draft ("less than about 2 minutes") but did not say that the outage problem was still open. The owner found it and removed the attempt count.
+- AI raised the difference between token issue and arrival at the provider. The owner set 95/s and moved the test to the provider.
+- AI proposed the advisory lock in place of Redis. The owner accepted it.
+- AI raised the budget start point, 429 pauses within the budget, the deadline case and the retry load during an outage. The owner decided all four: start at the first 5xx or timeout, 429 pauses count after the start (known limitation), one final attempt at the deadline, and no extra outage rule.
+- AI proposed arrival-time measurement in the mock. The owner accepted it.
+- AI raised the need for a column to store the budget start. The owner chose `deadline_at` with `COALESCE`.
+
+---
+
+## D-09 Observability and operations
+
+**Status:** Accepted.
+
+### Context
+The case requires `/metrics`, `/health` and a live delivery dashboard. Setup is `docker compose up`.
+
+### Options
+- Metrics format: Prometheus or JSON.
+- Health: one endpoint, or separate liveness and readiness.
+- Migrations: at app start, or in a separate service.
+
+### Decision
+- Prometheus exposition format on `/metrics`. No Prometheus server in compose.
+- Index on `deliveries (campaign_id, status)` for the dashboard `GROUP BY status`.
+- `/healthz` (liveness) and `/readyz` (database check, and a flag when the mock LLM is active).
+- SSE for the dashboard: no write timeout on the SSE route, heartbeat comments, a full snapshot on reconnect.
+- One aggregation per tick, sent to all SSE clients.
+- No `campaign_id` label in Prometheus. Per-campaign data goes through SSE.
+- The mock LLM shows a visible "MOCK LLM" banner.
+- Failure injection in the mock provider is seedable.
+- **Graceful shutdown:** drain for 10 s, then release the remaining leases. The worker service has `stop_grace_period: 15s`.
+- **Migrations:** a separate `migrate` service. App services use `depends_on: condition: service_completed_successfully`.
+
+### Why
+- Prometheus is the industry standard.
+- Liveness and readiness answer different questions.
+- Go's `http.Server.WriteTimeout` cuts long-lived SSE connections.
+- A `campaign_id` label gives unbounded cardinality.
+- Seeded failure injection makes tests deterministic.
+- A separate migrate service runs migrations once. App replicas do not race.
+- The 10 s drain is longer than the 5 s HTTP timeout, so in-flight calls can finish.
+- Docker's default stop grace period is 10 s, then it sends SIGKILL. 15 s leaves time for the lease release after the drain.
+
+### Consequences
+- The dashboard runs `GROUP BY status` on every SSE tick. The index keeps this query cheap at seed scale.
+- A reviewer reads `/metrics` directly or points their own Prometheus at it.
+- A lease that is not released expires after 30 s. The reaper recovers the row, so a kill does not lose messages.
+- The dashboard depends on SSE through the Vite dev proxy. Proxy buffering must be checked.
+
+### AI contribution
+- The owner chose Prometheus, the two health endpoints, SSE and seeded failure injection.
+- AI had raised flaky tests from random failure injection.
+- AI raised F1–F6 and F11. The owner accepted them.
+- AI gave F4 and F5 as "or" options. The owner removed the choices and set the drain time and the migrate service.
+- AI found the conflict between the 10 s drain and Docker's 10 s default grace period. The owner set `stop_grace_period: 15s`.
+- AI proposed the dashboard index. The owner accepted it and clarified the `/metrics` wording.
+
+---
+
+## D-10 Scale
+
+**Status:** Accepted.
+
+### Context
+The business context says millions of messages per day. The seed data has a few thousand users.
+
+### Options
+- Design for seed scale and document the path to millions.
+- Design for millions now.
+
+### Decision
+- The design is correct at seed scale.
+- The path to millions is documented in README: Q2/Q3 queue, a Redis or broker-side limiter, batched fan-out.
+
+### Why
+- Unnecessary complexity is a negative in the evaluation.
+- The migration path shows scale thinking.
+
+### Consequences
+- One transaction for fan-out, database polling and one dispatcher per channel are seed-scale choices.
+
+### AI contribution
+- AI raised the unclear scale target. The owner decided.
+
+---
+
+## Out of scope (listed in README as limitations)
+
+Multi-tenancy, İYS, quiet hours, delivery receipts (DLR), circuit breaker, adaptive throttling, pause/resume, cross-campaign dedupe, fairness between campaigns, grapheme counting.
+
+Auth: one user with a simple token.
+
+**AI contribution:** AI raised multi-tenancy, İYS, quiet hours, DLR, circuit breaker and pause/resume as open questions or risks. The owner put them out of scope and chose the auth model.
+
+---
+
+## Verification log
+
+| Claim | Result | Source |
+|---|---|---|
+| A forced `tool_choice` is not compatible with extended thinking. | **Partly true.** True for manual extended thinking (`type: "enabled"`). Adaptive thinking does not block it; a forced call skips thinking. | platform.claude.com, "Define tools" → "Forcing tool use" |
+| Some current models reject a forced `tool_choice`. | **True.** Claude Fable 5.2, Mythos 5.2, Opus 5.5, Sonnet 5.5, Fable 5.1, Mythos 5.1 return 400. | Same page |
+| `anthropic-sdk-go` supports strict tool schemas. | **True.** `ToolParam.Strict param.Opt[bool]`. | SDK source `message.go`, v2.9.0 and v2.15.0 |
+| Structured outputs work on Sonnet 5.5 and Opus 5.5. | **True.** Both are in the page's `supportedModels`. | platform.claude.com, "Structured outputs" |
+| Structured outputs work with streaming. | **True.** "Stream structured outputs like normal responses." That JSON arrives as `text_delta` is an inference from the text block type, not a stated fact. | "Structured outputs" → "Feature compatibility" |
+| Output can fail the schema. | **True** for `stop_reason` `refusal` and `max_tokens`. | "Structured outputs" → "Invalid outputs" |
+| Schema subset limits apply to structured outputs. | **True.** "Both JSON outputs and strict tool use share these limitations." | "Structured outputs" → "JSON Schema limitations" |
+| Thinking can be disabled on Sonnet 5.5 / Opus 5.5. | **No** with `type: "disabled"` (400 on both). Sonnet 5.5: `between_tools` turns off up-front thinking at effort `high` or below. Opus 5.5: always on. `low` effort is supported on both. | "Thinking troubleshooting"; "Effort" |
+| Go SDK has the structured-output types. | **True.** `OutputConfigParam.Format JSONOutputFormatParam{Schema map[string]any}`. | SDK source `message.go`, v2.15.0 |
