@@ -1,2 +1,4 @@
 **/*.md
 **/.DS_Store
+# Secrets never go into an image.
+.env*

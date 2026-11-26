@@ -21,7 +21,7 @@ x-after-setup: &after-setup
 
 services:
   db:
-    image: postgres:18.7-alpine
+    image: postgres:18.7-alpine3.24
     environment:
       <<: *db-env
       POSTGRES_DB: campaign
@@ -137,7 +137,7 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile
-      target: build
+      target: test
     command: ["go", "test", "./..."]
     environment:
       # Only the test database. No variable points to the dev database.

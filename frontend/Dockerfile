@@ -1,8 +1,11 @@
 FROM node:26.13.1-alpine3.24 AS deps
+# Run as the image's non-root user "node".
+RUN mkdir /app && chown node:node /app
+USER node
 WORKDIR /app
-COPY package.json package-lock.json ./
+COPY --chown=node:node package.json package-lock.json ./
 RUN npm ci --no-fund --no-audit
-COPY . .
+COPY --chown=node:node . .
 
 # Dev server. Static build vs dev server is decided when SSE comes (D-09).
 FROM deps AS dev

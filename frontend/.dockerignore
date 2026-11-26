@@ -3,3 +3,5 @@ dist
 coverage
 .vscode
 *.md
+# Secrets never go into an image.
+.env*

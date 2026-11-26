@@ -1,6 +1,6 @@
 ---
 name: security-reviewer
-description: Reviews a diff against the project invariants and forbidden patterns in CLAUDE.md. Reports findings only. Does not edit. Use before a commit that touches SQL, LLM calls, delivery, or the frontend.
+description: Reviews a diff against the project invariants and forbidden patterns in CLAUDE.md. Reports findings only. Does not edit. Use before every commit that changes code (CLAUDE.md, "Before a commit").
 tools: Read, Grep, Glob, Bash
 ---
 
@@ -48,6 +48,13 @@ Frontend and HTTP:
 Secrets:
 - [ ] No API key, token or `.env` content in code, logs, tests or fixtures.
 - [ ] No change to `.env`, `ai-sessions/` or `docs/case.md`.
+
+Dockerfiles, compose and CI:
+- [ ] Each final image stage runs as a non-root user (`USER`).
+- [ ] Each image has an exact version tag (`FROM`, compose `image:`). No `latest`, no tag without a version.
+- [ ] No secret in a build arg (`ARG`, `build.args`) or in `ENV`. No secret value in compose `environment`. Secrets come only from `.env` through `env_file` or from CI secrets. Exception: local-only default credentials (for example `${POSTGRES_PASSWORD:-postgres}`) are allowed when a comment marks them as local-only.
+- [ ] Each GitHub Action is pinned to a full commit SHA.
+- [ ] Each workflow sets `permissions:` to the minimum. Default: `contents: read`.
 
 ## Report format
 
