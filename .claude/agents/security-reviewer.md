@@ -15,7 +15,7 @@ Read `CLAUDE.md` first. Read the related `DECISIONS.md` entry when a finding dep
 SQL and segment:
 - [ ] No SQL built with `+`, `fmt.Sprintf`, `strings.Builder` or concat with values. Only fixed fragments and `$n` placeholders.
 - [ ] No LLM output used as SQL, column name, table name or operator. Enums map to fixed fragments in code.
-- [ ] The placeholder counter in the compiler is correct for every predicate.
+- [ ] The placeholder counter in the segment compiler is correct for every predicate.
 - [ ] The consent filter is added by the backend, not taken from the rule.
 - [ ] An empty rule is blocked.
 - [ ] No hand edits in sqlc generated files (`// Code generated ... DO NOT EDIT.`).

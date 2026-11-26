@@ -29,7 +29,7 @@ The worker, rate limiter and live dashboard need concurrency and streaming.
 - Database: PostgreSQL. Access: `pgx` + `sqlc` for static queries.
 - Segment compiler: written by hand, with a placeholder counter. No query builder.
 - Migrations: `goose`, in a separate `migrate` service (D-09).
-- LLM: `anthropic-sdk-go` **v2.15.0** (pinned), behind an `LLMClient` interface. A mock implementation is used in tests and when no API key is set.
+- LLM: `anthropic-sdk-go` **v2.15.0** (pinned). `internal/llm` gives two concrete types: Anthropic and mock. Each consumer package defines its own small interface. There is no shared `LLMClient` interface (D-11). The mock is used in tests and when no API key is set.
 - Model: from `ANTHROPIC_MODEL`. Default: `claude-sonnet-5-5`. `.env.example` contains both `ANTHROPIC_API_KEY` and `ANTHROPIC_MODEL`.
 - `ANTHROPIC_MODEL` is checked against an allowlist: `claude-sonnet-5-5`, `claude-opus-5-5`. Any other value fails at startup.
 - Frontend: Vue 3 + Vite + TypeScript + Pinia. Tests: Vitest.
@@ -45,8 +45,8 @@ The worker, rate limiter and live dashboard need concurrency and streaming.
 - The allowlist stops an untested model from running silently.
 
 ### Consequences
-- There are two query styles: sqlc for static queries, the compiler for dynamic queries.
-- The fan-out `INSERT ... SELECT` is dynamic. It uses the compiler, not sqlc. It needs its own tests.
+- There are two query styles: sqlc for static queries; the segment compiler's WHERE fragment for dynamic queries.
+- The fan-out `INSERT ... SELECT` is dynamic. The audience function in `delivery` builds it with the segment compiler's WHERE fragment, not with sqlc (D-11). It needs its own tests.
 - The mock LLM must be visible in the UI and in `/readyz` (D-09).
 - Verified in SDK source v2.15.0 (`message.go`, commit `548df0f`): `OutputConfigParam` has `Format JSONOutputFormatParam` and `Effort OutputConfigEffort`. `JSONOutputFormatParam` has `Schema map[string]any`. Streamed text arrives as `TextDelta{Text}`.
 - The model is configurable, but some request parameters are not valid on every model. Requests send only parameters valid on both allowlisted models (D-05).
@@ -58,6 +58,7 @@ The worker, rate limiter and live dashboard need concurrency and streaming.
 - AI said this reason was wrong: dynamic queries make *a compiler* necessary, not squirrel. AI gave counterpoints for keeping squirrel.
 - The owner removed squirrel and agreed that the original reason was wrong.
 - AI verified the SDK types. The owner chose the pinned version, the model configuration and the allowlist.
+- **Later change (D-11).** AI found that a single `LLMClient` interface conflicts with the rule "the consumer defines the interface". The owner replaced it with concrete types in `llm` and one interface per consumer.
 
 ---
 
@@ -183,12 +184,12 @@ Call mechanism:
 
 ---
 
-## D-04 SMS length
+## D-04 SMS and email subject length
 
 **Status:** Accepted.
 
 ### Context
-The case says: SMS at most 160 characters. Turkish characters (`ş ğ ı İ`) are not in the GSM-7 basic set and force UCS-2 (70 characters per segment).
+The case says: SMS at most 160 characters, email subject at most 80 characters. Turkish characters (`ş ğ ı İ`) are not in the GSM-7 basic set and force UCS-2 (70 characters per segment).
 `{{first_name}}` changes the length per recipient.
 
 ### Options
@@ -197,7 +198,8 @@ The case says: SMS at most 160 characters. Turkish characters (`ş ğ ı İ`) ar
 - Estimate the name length, or use real audience data.
 
 ### Decision
-- The limit is 160 runes.
+- The SMS limit is 160 runes.
+- The email subject limit is 80 runes. It has the same two check points as SMS. Encoding and segments do not apply to email.
 - The UI shows the encoding (GSM-7 or UCS-2) and the segment count as a warning.
 - The segment estimate counts GSM-7 extension characters (`€ [ ] { }` and others) as 2.
 - The limit is checked at two points: at generation, on the template; at approval, with the longest `first_name` in the audience.
@@ -217,6 +219,7 @@ The case says: SMS at most 160 characters. Turkish characters (`ş ğ ı İ`) ar
 - AI raised the encoding question (GSM-7 vs. UCS-2) and the question of checking before or after personalization.
 - AI raised GSM-7 extension characters and grapheme counting (F13). The owner decided the estimate rule and put graphemes out of scope.
 - The check with the longest `first_name` in the audience is the owner's idea. AI did not propose it.
+- AI found that D-04 set only the SMS limit, while the case also limits the email subject to 80 characters. The owner added the 80-rune subject limit.
 
 ---
 
@@ -247,7 +250,7 @@ The LLM can change facts (discount value), invent URLs, or use unknown variables
 - The Claude call passes the request context. A closed tab cancels the call (F7).
 - **Repair budget exhausted: state `needs_review`.** The UI shows the last output with the validation errors marked. The marketer edits by hand (same validator) or regenerates with feedback. The approve button stays disabled.
 - The email body is plain text. The backend escapes it into an HTML template.
-- LLM output is never rendered with `v-html`.
+- LLM output and text edited by the marketer are never rendered with `v-html`.
 - The JSON streams as text deltas. The backend parses partial JSON and sends per-field SSE events.
 - Streaming is for UX only. The approve button stays disabled until the content is valid.
 - Text edited by the marketer passes the same validator.
@@ -261,7 +264,7 @@ The LLM can change facts (discount value), invent URLs, or use unknown variables
 - The repair limit prevents an endless loop.
 - `needs_review` keeps the work. The marketer does not start again after a failed repair.
 - A marketer can write "%100 memnuniyet" on purpose, so a human edit gets a warning, not a block.
-- `v-html` with LLM output is an XSS path.
+- `v-html` with LLM output is an XSS path. Text edited by the marketer is also untrusted input, so it is the same XSS path.
 - Text deltas are simpler to parse than tool input deltas.
 - Effort is one parameter that works on both allowlisted models at all levels. There is no 400 risk from a model-specific `thinking` value.
 - Effort `low` for content: the call streams and the user sees the latency. Validation and repair catch errors.
@@ -290,6 +293,7 @@ Sources: "Thinking troubleshooting" (per-model table, error texts) and "Effort" 
 - AI found the format variants and the "%100 memnuniyet" false rejection (F12). The owner chose the three formats and the block/warning split.
 - AI raised F7, F8 and F9. The owner accepted them and resolved F9 with `needs_review`.
 - The XSS risk in the email preview (`v-html`) was found by the owner. AI missed it.
+- AI found later that the `v-html` rule covered only LLM output, not text edited by the marketer. The owner extended the rule.
 - **Source correction.** The earlier thinking facts came from the SDK reference bundled with Claude Code. The owner asked for live-doc verification. The live docs confirm them. They also add that `between_tools` is limited to effort `high` or below.
 - AI found that the thinking parameter is model-specific and listed three options. The owner chose "effort only", the effort levels per call and the allowlist (D-01).
 - AI proposed the `text_delta` integration test. The owner accepted it.
@@ -526,6 +530,98 @@ The business context says millions of messages per day. The seed data has a few 
 
 ### AI contribution
 - AI raised the unclear scale target. The owner decided.
+
+---
+
+## D-11 Project structure and module boundaries
+
+**Status:** Accepted.
+
+### Context
+D-01 to D-10 set the technology and the behavior. They do not set the folder layout or the import rules.
+The approval transaction (D-06) changes the campaign state and creates delivery rows. It crosses two packages.
+The segment rule and the content come from LLM calls, but their validation must be testable without the LLM.
+
+### Options
+Approval transaction:
+- A: `campaign` owns the full transaction and writes the delivery rows.
+- B: `campaign` opens the transaction. `delivery` creates the rows in that transaction.
+- C: a separate `approval` package with a unit-of-work layer.
+
+LLM interface:
+- One shared `LLMClient` interface (first version of D-01).
+- Concrete types in `llm`. Each consumer defines its own interface.
+
+### Decision
+Layout:
+```
+backend/                 one Go module
+  cmd/{api,worker,mockprovider,seed}
+  internal/{segment,content,campaign,delivery,llm,provider,
+            httpapi,mockprovider,metrics,platform,store}
+  db/{migrations,queries,sqlc.yaml}
+  tests/integration/
+web/                     Vue 3 + Vite + TypeScript + Pinia
+```
+- Migrations: `goose` in the `migrate` compose service. There is no `cmd/migrate`.
+- sqlc input: `db/queries/`. sqlc output: `internal/store/`. Generated code.
+- Test data is in the package that uses it, for example `internal/llm/testdata/`.
+- `platform`: config, pgx pool, logger, advisory lock helper, transaction helper `platform.WithTx(ctx, fn)`.
+- `provider`: HTTP client to the SMS and email provider. `mockprovider`: the mock provider service.
+
+Module rules:
+- `segment` and `content` are pure. They do not import the database, HTTP or the Anthropic SDK directly. They do I/O only through interfaces that they define.
+- `content` defines a `Generator` interface and owns the repair loop (D-05). `segment` defines its own interface in the same way.
+- `segment` returns only the WHERE fragment and its args. It does not run SQL.
+- `delivery` does not import `llm`.
+- Only `llm` imports the Anthropic SDK.
+- App packages never import `mockprovider`. They call it over HTTP only.
+- HTTP handlers are only in `httpapi`.
+- The consumer package defines the interface. `llm` gives concrete types: Anthropic and mock (D-01).
+- Packages take `pgx.Tx` for transactional work. There is no unit-of-work layer.
+
+Approval transaction: option B.
+- `campaign` opens the transaction with `platform.WithTx`.
+- `delivery.CreateRows(ctx, tx, ...)` writes the rows and returns the counts per channel.
+- One internal audience function in `delivery` gives both the preview `COUNT` and the fan-out `INSERT ... SELECT`.
+
+Mock provider database (D-07):
+- Migrations are in `internal/mockprovider/migrations/`, embedded with `go:embed`.
+- The mock provider applies them at startup. The `migrate` service does not know about them.
+
+SSE broadcaster (D-09):
+- A non-handler type in `httpapi`. Each tick it calls `delivery.Stats()` and sends the result to all clients.
+
+### Why
+- Pure `segment` and `content` can be tested with table-driven tests and a fake. No database and no server is necessary.
+- An interface in the consumer is small and matches what that package uses.
+- Option B: each package writes only its own tables. The D-07 rules (dedupe, opt-out, key format) stay with the delivery rows.
+- Option C adds a layer that seed scale does not need (D-10).
+- Two separate audience queries can disagree. Then the `expected_count` check (D-06) fails because of the code, not because of a data change. One function prevents this.
+- `delivery` without `llm` keeps the send path independent of the LLM.
+- The mock provider acts as an external service. The app must not depend on its code or its schema (D-07).
+- Handlers in one package keep HTTP code out of the domain packages.
+
+### Consequences
+- `platform.WithTx` is the only entry point for a transaction.
+- Each LLM consumer has its own fake in unit tests. The mock in `llm` serves the app when no API key is set.
+- A new predicate changes `segment` only. The audience function does not change.
+- `delivery.Stats()` runs the `GROUP BY status` query (D-02, D-09).
+- There are two migration sets with two runners: goose for the app, embedded migrations for the mock provider.
+
+### AI contribution
+- The owner designed the layout and the first five module rules.
+- AI's first folder map in CLAUDE.md was a guess. It had `cmd/migrate`, `frontend/` and wrong `db/` paths. The owner gave the planned layout.
+- AI compared the guess with the plan and found these gaps:
+  - (a) The sqlc output package was not named. The owner chose `internal/store/`.
+  - (b) "Pure" packages conflicted with the LLM calls in segment generation and in the repair loop. The owner defined "pure" and gave the repair loop to `content`.
+  - (c) The consumer-interface rule conflicted with the single `LLMClient` in D-01. The owner changed D-01.
+  - (d) The mock provider migrations had no location. The owner chose embedded migrations applied at startup.
+  - (e) The SSE broadcaster had no location. The owner put it in `httpapi`.
+  - (f) `platform` had no definition. The owner accepted AI's list.
+  - (g) The structure had no DECISIONS.md entry. This entry closes the gap.
+- AI listed options A, B and C for the approval transaction and recommended B. The owner chose B. The owner added `platform.WithTx`, the `pgx.Tx` parameters and one audience function for the count and the fan-out.
+- The owner moved test data into the package that uses it.
 
 ---
 
