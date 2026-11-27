@@ -117,3 +117,38 @@ was strong, but it did not match two decisions.
   went into the README known limitations.
 - Result: 6 tables, 5000 deterministic users, and tests for the generated
   columns. CI is green.
+
+  ## 05-audience-segment.txt
+
+The first Claude integration: brief in, validated rule and counts per
+channel out.
+
+- **Dependency policy.** D-01 pinned SDK v2.15.0, but it was 3 days old.
+  I applied the same 14-day rule as npm and chose v2.9.0 after Claude
+  checked that it has the same types.
+- **Scope choices.** 4 predicates, AND only (the API rejects recursive
+  schemas, and AND/OR adds grouping errors), and two endpoints now so the
+  flow can be tested end to end. I asked for a contradiction check, a repair
+  loop like D-05, and token auth now, because the generate endpoint calls
+  the paid API.
+- **A changed test.** A header test failed and Claude changed the test to
+  match the SDK. I stopped it: find the cause first. The SDK behavior was
+  right, but the check found something else: the SDK reads environment
+  variables like `ANTHROPIC_BASE_URL` by default. A stray value would send
+  the key to another host. The client now ignores them, with tests. The
+  "find the cause first" rule is now in CLAUDE.md.
+- **Live API check.** The real API accepted the key and the auth header.
+  The schema check is still open because of billing.
+- **Verification.** Mutation tests on the opt-out rule and on the SQL
+  value check. Preview counts match a hand-written SQL count (482 / 453).
+- **Lint and review.** golangci-lint found 6 issues: 3 real, 3 false
+  positives. The quality review listed 16 items. I fixed 10, kept 5 with a
+  reason, and moved warning texts to the frontend. The security reviewer
+  found that the default token and an open port could spend a real key. I
+  bound the API to localhost and added a startup warning.
+- **Before closing.** I asked whether the step was complete. Claude listed
+  what was still open: the live schema check and the frontend screen. Then
+  I asked to shorten CLAUDE.md. Claude found a false line ("schema
+  accepted") and proposed cuts for rules that tests already guard. I kept
+  two rules that no test guards: rule text comes from the tree, and the
+  frontend owns the warning texts.
