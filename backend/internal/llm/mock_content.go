@@ -4,17 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/ynskaydan/smart-campaign-composer/backend/internal/content"
 )
-
-// Name of the content call. Same value as content.CallName. llm does not import content outside tests.
-const contentCall = "content"
-
-// mockPercentRe reads the discount of the brief: %N, N% or yüzde N.
-var mockPercentRe = regexp.MustCompile(`(?i)%(\d+)|(\d+)%|yüzde\s+(\d+)`)
 
 // mockChunkRunes is the size of one streamed text delta.
 const mockChunkRunes = 12
@@ -25,20 +20,19 @@ func (m Mock) StreamJSON(ctx context.Context, name, _, user string, _ map[string
 	if err := ctx.Err(); err != nil {
 		return "", "", "", err
 	}
-	if name != contentCall {
+	if name != content.CallName {
 		return "", "", "", fmt.Errorf("llm: mock does not know call %q", name)
 	}
 	brief := user
 	if mm := briefRe.FindStringSubmatch(user); mm != nil {
 		brief = mm[1]
 	}
+	// The first percentage of the brief, read with the validator function. Every format it finds works here.
 	discount := 0
-	if mm := mockPercentRe.FindStringSubmatch(brief); mm != nil {
-		for _, g := range mm[1:] {
-			if n, err := strconv.Atoi(g); err == nil && n > 0 && n <= 100 {
-				discount = n
-				break
-			}
+	for _, n := range content.BriefPercents(brief) {
+		if n > 0 && n <= 100 {
+			discount = n
+			break
 		}
 	}
 

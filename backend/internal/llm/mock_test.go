@@ -138,9 +138,12 @@ func TestMockContent(t *testing.T) {
 	if again.SMSText != c.SMSText || again.EmailBody != c.EmailBody || *again.DiscountPercent != *c.DiscountPercent {
 		t.Fatal("mock is not deterministic")
 	}
-	for _, b := range []string{"yüzde 15 indirim duyur", "20% indirim", "Sepet hatırlatması gönder"} {
+	// The mock reads the brief with the validator function, so every format the validator finds works.
+	want := map[string]int{"yüzde 15 indirim duyur": 15, "20% indirim": 20, "Sepet hatırlatması gönder": 0,
+		"yuzde 30 indirim": 30, "% 30 indirim": 30, "30 % indirim": 30, "％30 indirim": 30, "%20 ve %30 indirim": 20}
+	for b := range want {
 		c, _ := mockContent(t, Mock{}, b)
-		want := map[string]int{"yüzde 15 indirim duyur": 15, "20% indirim": 20, "Sepet hatırlatması gönder": 0}[b]
+		want := want[b]
 		if c.DiscountPercent == nil || *c.DiscountPercent != want {
 			t.Errorf("%q: discount = %v, want %d", b, c.DiscountPercent, want)
 		}

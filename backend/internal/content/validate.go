@@ -6,9 +6,12 @@ package content
 import (
 	"fmt"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 // Content is the model output and the stored campaign content (D-05).
@@ -121,58 +124,80 @@ func HasBlock(is []Issue) bool {
 }
 
 var (
-	// signRe finds a percent sign (ASCII or fullwidth). wordRe finds "yüzde" or "yuzde".
-	signRe  = regexp.MustCompile(`[%％]`)
+	// The checks run on an NFKC copy of the text, so ％ ﹪ and fullwidth digits are ASCII here.
+	// signRe finds a percent sign. wordRe finds "yüzde" or "yuzde".
+	signRe  = regexp.MustCompile(`%`)
 	wordRe  = regexp.MustCompile(`(?i)y[üu]zde`)
 	afterRe = regexp.MustCompile(`^(\s*)(\d+(?:[.,]\d+)?)`)
 	// beforeRe: the number right before a sign. Leftmost-first gives the whole number ("130", not "30").
 	beforeRe = regexp.MustCompile(`(\d+(?:[.,]\d+)?)(\s*)$`)
 
-	// urlRe: a scheme, "www.", a domain with a letter TLD, or an IPv4 address.
-	// A domain must not touch a letter on either side, so "Merhaba.Bugün" and "10.000 TL" are not URLs.
+	// urlRe: a scheme, "www.", a domain, or an IPv4 address.
+	// Domain labels can hold any letter ("mağaza.com"). The TLD is ASCII letters.
+	// A domain must not touch a letter or a digit on either side, so "Merhaba.Bugün" and "10.000 TL" are not URLs.
 	urlRe = regexp.MustCompile(`(?i)(?:https?://|www\.)` +
-		`|(?:^|[^\p{L}\p{N}.-])(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}(?:[^\p{L}\p{N}-]|$)` +
+		`|(?:^|[^\p{L}\p{N}.-])(?:[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?\.)+[a-z]{2,63}(?:[^\p{L}\p{N}-]|$)` +
 		`|(?:^|[^\p{N}.])(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:[^\p{N}.]|$)`)
 	varRe = regexp.MustCompile(`\{\{[^{}]*\}\}`)
 )
 
 // percent is one percentage found in a text.
 type percent struct {
+	pos      int    // byte offset in the normalized text
 	value    string // as written, for example "30" or "30,5"
 	accepted bool   // one of the three D-05 formats: %30, 30%, yüzde 30
 }
 
-// findPercents finds every percentage. Detection is broad: "% 30", "30 %", "yüzde30",
-// "yuzde 30" and "％30" are found too. Only %30, 30% and "yüzde 30" are accepted formats.
-// A sign reads the number after it first ("2 %30" is 30), then the number before it.
+// findPercents finds every percentage in a normalized text. Detection is broad:
+// "% 30", "30 %", "yüzde30" and "yuzde 30" are found too. Only %30, 30% and "yüzde 30" are accepted formats.
+// A sign takes the number that touches it: first after ("2 %30" is 30), then before ("50% 30" is 50).
+// Only when no number touches it, a number across a space counts ("% 30", "40 %").
 func findPercents(s string) []percent {
 	var out []percent
 	for _, loc := range signRe.FindAllStringIndex(s, -1) {
-		ascii := s[loc[0]:loc[1]] == "%"
-		if m := afterRe.FindStringSubmatch(s[loc[1]:]); m != nil {
-			out = append(out, percent{value: m[2], accepted: ascii && m[1] == ""})
-			continue
-		}
-		if m := beforeRe.FindStringSubmatch(s[:loc[0]]); m != nil {
-			out = append(out, percent{value: m[1], accepted: ascii && m[2] == ""})
+		after := afterRe.FindStringSubmatch(s[loc[1]:])
+		before := beforeRe.FindStringSubmatch(s[:loc[0]])
+		switch {
+		case after != nil && after[1] == "":
+			out = append(out, percent{pos: loc[0], value: after[2], accepted: true})
+		case before != nil && before[2] == "":
+			out = append(out, percent{pos: loc[0], value: before[1], accepted: true})
+		case after != nil:
+			out = append(out, percent{pos: loc[0], value: after[2]})
+		case before != nil:
+			out = append(out, percent{pos: loc[0], value: before[1]})
 		}
 	}
 	for _, loc := range wordRe.FindAllStringIndex(s, -1) {
 		if m := afterRe.FindStringSubmatch(s[loc[1]:]); m != nil {
 			word := strings.ToLower(s[loc[0]:loc[1]])
-			out = append(out, percent{value: m[2], accepted: word == "yüzde" && m[1] == " "})
+			out = append(out, percent{pos: loc[0], value: m[2], accepted: word == "yüzde" && m[1] == " "})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].pos < out[j].pos })
+	return out
+}
+
+// normalize returns the NFKC copy that the fact and URL checks read. The stored text does not change.
+// Arabic ٪ and Arabic-Indic digits are not mapped. This is a known limitation.
+func normalize(s string) string { return norm.NFKC.String(s) }
+
+// BriefPercents returns the whole-number percentages of a brief in text order.
+// The validator and the mock LLM use it, so both read the same formats.
+func BriefPercents(brief string) []int {
+	var out []int
+	for _, p := range findPercents(normalize(brief)) {
+		if n, err := strconv.Atoi(p.value); err == nil {
+			out = append(out, n)
 		}
 	}
 	return out
 }
 
-// briefPercents returns the whole-number percentages of the brief.
 func briefPercents(brief string) map[int]bool {
 	set := map[int]bool{}
-	for _, p := range findPercents(brief) {
-		if n, err := strconv.Atoi(p.value); err == nil {
-			set[n] = true
-		}
+	for _, n := range BriefPercents(brief) {
+		set[n] = true
 	}
 	return set
 }
@@ -231,8 +256,9 @@ func Validate(c Content, lim Limits, mode Mode) []Issue {
 			add(f.name, CodeEmpty, Block, "the text is empty")
 			continue
 		}
-		checkVariables(f.name, f.text, add)
-		if urlRe.MatchString(f.text) {
+		checkVariables(f.name, f.text, add) // on the original text: only ASCII {{first_name}} renders
+		nt := normalize(f.text)
+		if urlRe.MatchString(nt) {
 			add(f.name, CodeURL, factSev, "the text must not contain a URL, a domain name or an IP address")
 		}
 		if n := TemplateRunes(f.text, f.nameRunes); n > f.limit {
@@ -245,7 +271,7 @@ func Validate(c Content, lim Limits, mode Mode) []Issue {
 		}
 		want := strconv.Itoa(discount)
 		var other, format bool
-		for _, p := range findPercents(f.text) {
+		for _, p := range findPercents(nt) {
 			switch {
 			case discount == 0 || p.value != want:
 				other = true

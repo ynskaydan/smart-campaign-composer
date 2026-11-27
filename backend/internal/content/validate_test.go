@@ -1,6 +1,7 @@
 package content
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -72,7 +73,16 @@ func TestValidateDiscountFormats(t *testing.T) {
 		{"space before sign", "Bugün 30 % indirim", false, CodePercentFormat},
 		{"word no space", "Bugün yüzde30 indirim", false, CodePercentFormat},
 		{"ascii word", "Bugün yuzde 30 indirim", false, CodePercentFormat},
-		{"fullwidth sign", "Bugün ％30 indirim", false, CodePercentFormat},
+		// A space after the sign: the number right before the sign wins.
+		{"suffix then space then number", "Sepette 50% 30 gün geçerli, %30 indirim", false, CodeOtherPercentage},
+		{"suffix value then other number", "Bugün 30% 40 TL üzeri", true, ""},
+		// NFKC copy: fullwidth and small forms become ASCII. The stored text does not change.
+		{"fullwidth sign and digits accepted", "Bugün ％３０ indirim", true, ""},
+		{"fullwidth sign other", "Bugün %30, ek ％４０ indirim", false, CodeOtherPercentage},
+		{"fullwidth digits other", "Bugün %30, ek %４０ indirim", false, CodeOtherPercentage},
+		{"small percent sign other", "Bugün %30, ek ﹪40 indirim", false, CodeOtherPercentage},
+		{"decomposed yüzde other", "Bugün %30, ek yu\u0308zde 40 indirim", false, CodeOtherPercentage},
+		{"decomposed yüzde accepted", "Bugün yu\u0308zde 30 indirim", true, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -230,7 +240,8 @@ func TestValidateSourceMode(t *testing.T) {
 // URL: block from the LLM (hallucination risk), warning from a human (a real link on purpose).
 func TestValidateURL(t *testing.T) {
 	urls := []string{"https://ornek.com/x", "http://a.b", "www.ornek.com", "ornek.com.tr", "kampanya.shop ile",
-		"HTTPS://X.IO", "kampanya.de", "ornek.ai", "shop.dev", "site.eu", "info@ornek.com", "10.0.0.1/kupon", "192.168.1.20"}
+		"HTTPS://X.IO", "kampanya.de", "ornek.ai", "shop.dev", "site.eu", "info@ornek.com", "10.0.0.1/kupon", "192.168.1.20",
+		"mağaza.com", "çiçeksepeti.com", "indirimşöleni.com.tr", "ornek．com"}
 	for _, s := range urls {
 		c := valid()
 		c.EmailBody += " " + s
@@ -374,5 +385,37 @@ func TestRender(t *testing.T) {
 	}
 	if got := Render("Merhaba {{first_name}}!", "  "); got != "Merhaba "+FallbackName+"!" {
 		t.Fatal(got)
+	}
+}
+
+// BriefPercents returns the percentages in text order, with the same detection as the validator.
+func TestBriefPercents(t *testing.T) {
+	cases := []struct {
+		brief string
+		want  []int
+	}{
+		{"%30 indirim", []int{30}},
+		{"yuzde 30 indirim", []int{30}},
+		{"% 30 ve 20 % indirim", []int{30, 20}},
+		{"％30", []int{30}},
+		{"önce yüzde 15, sonra %20", []int{15, 20}},
+		{"indirim yok", nil},
+		{"%30,5 indirim", nil},
+	}
+	for _, tc := range cases {
+		got := BriefPercents(tc.brief)
+		if fmt.Sprint(got) != fmt.Sprint(tc.want) {
+			t.Errorf("%q: got %v, want %v", tc.brief, got, tc.want)
+		}
+	}
+}
+
+// The checks run on an NFKC copy. Validate does not change the content.
+func TestValidateDoesNotChangeText(t *testing.T) {
+	c := valid()
+	c.SMSText = "Merhaba {{first_name}}, ％３０ indirim"
+	_ = Validate(c, lim(), FromLLM)
+	if c.SMSText != "Merhaba {{first_name}}, ％３０ indirim" {
+		t.Fatal("text changed")
 	}
 }

@@ -282,8 +282,11 @@ The LLM can change facts (discount value), invent URLs, or use unknown variables
 - **Discount integrity.** Outside 0..100 or missing: block in both modes. The database has `CHECK (discount_percent BETWEEN 0 AND 100)`. In `needs_review`, an out-of-range LLM value is stored as NULL. NULL blocks in both modes.
 - **Human edit of the discount.** `PUT …/content` takes `discount_percent` (required). The marketer can fix a discount that the LLM invented. Outside 0..100 returns `422 invalid_discount`.
 - **Brief cross-check.** The brief has percentages: `discount_percent` must be one of them. The brief has no percentage: `discount_percent` must be `0`. Block from the LLM, warning from a human.
-- **Percentage detection.** Broad: `% 30`, `30 %`, `yüzde30`, `yuzde 30` and `％30` are found. Only `%30`, `30%` and `yüzde 30` are accepted formats. A found value in another format is `percent_format`.
-- **URL.** Any domain with a letter TLD, a scheme, `www.` or an IPv4 address. A domain must not touch a letter on either side, so `10.000 TL` and `Merhaba.Bugün` are not URLs. Block from the LLM (hallucination risk), warning from a human (a real campaign link on purpose).
+- **Normalization.** The fact and URL checks read an NFKC copy of the text (`golang.org/x/text`). `％４０` and `﹪40` become `%40`. A decomposed `yüzde` becomes composed. The stored text does not change. The variable check reads the original text. Arabic `٪` and Arabic-Indic digits are not mapped (known limitation).
+- **Percentage detection.** Broad: `% 30`, `30 %`, `yüzde30` and `yuzde 30` are found. Only `%30`, `30%` and `yüzde 30` are accepted formats. A found value in another format is `percent_format`. A sign takes the number that touches it, first after, then before (`50% 30 gün` is 50). A number across a space counts only when no number touches the sign.
+- **Brief percentages.** `content.BriefPercents` reads the brief with the same detection. The validator and the mock LLM use it.
+- **URL.** A scheme, `www.`, a domain or an IPv4 address. Domain labels can hold any letter (`mağaza.com`). The TLD is ASCII letters. A domain must not touch a letter or a digit on either side, so `10.000 TL` and `Merhaba.Bugün` are not URLs. Block from the LLM (hallucination risk), warning from a human (a real campaign link on purpose).
+- Detection stays heuristic. README lists this as a known limitation.
 - **Modes.** Facts (missing discount, other percentage, wrong format, brief cross-check) and URLs: block from the LLM, warning from a human. Discount range, variables, length and empty fields block in both modes.
 - **Campaign row.** The content step creates the campaign row. `POST /api/campaigns` validates the client rule again before it saves. Generation, read and approval use only the stored rule.
 - **`content_source`** (`llm` or `human`) records who wrote the content last. Read and approval run the validator in that mode. A `needs_review` campaign with LLM content always shows a blocking issue (`invalid_output` when the stored fields pass, for example after broken JSON).
@@ -335,6 +338,7 @@ Sources: "Thinking troubleshooting" (per-model table, error texts) and "Effort" 
 - AI proposed to compute issues on read. The owner found that the two validator modes make this inconsistent and added `content_source`.
 - AI proposed the brief cross-check for a brief with a percentage. The owner extended it: no percentage in the brief means `discount_percent` 0.
 - The `security-reviewer` agent found gaps in percentage and URL detection, and that a human edit could keep an LLM discount that is not in the brief. The owner found the root: the marketer could not edit `discount_percent`. The owner chose the editable field, the range block in both modes, the CHECK, NULL instead of -1, the human warning for the cross-check and the URL block/warning split.
+- Review round 2 found a sign-number bug, fullwidth forms and domains with Turkish letters. The owner chose one NFKC step instead of more regex, letters in domain labels, and the same brief reader for the mock. The owner approved `golang.org/x/text` as a direct dependency.
 
 ---
 
@@ -741,3 +745,4 @@ Auth: one user with a simple token (D-12). Cost limit per token.
 | The stream gives the stop reason and the refusal explanation. | **True.** `message_delta` has `delta.stop_reason` and `delta.stop_details.explanation` (`MessageStreamEventUnionDelta`). | SDK source v2.9.0, `message.go` |
 | The SDK has a partial JSON parser that the app can use. | **No.** Nothing exported for text deltas. | SDK source v2.9.0 |
 | Content schema accepted and structured output streams as `text_delta`. | **Not verified yet.** `TestAPIContentStreamsTextDelta` exists. It needs an owner run of `make test-api`. | `internal/llm/anthropic_api_test.go` |
+| `golang.org/x/text` for NFKC. | Already in the module graph (indirect via pgx) at v0.41.0, released 2026-08-11. Latest v0.44.0, released 2026-11-09. Maintained by the Go team. Now direct, same version. Owner approved. | proxy.golang.org `.info`, `go list -m -versions` |
