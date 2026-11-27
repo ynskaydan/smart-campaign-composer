@@ -84,3 +84,36 @@ asked to wire the Go tests to a separate test database now.
   and fixed them. I marked 1 as a false positive (local-only default
   password) and changed the checklist so it does not flag it again.
 - CI runs make test, govulncheck, gitleaks and npm audit. It is green.
+
+## 04-schema-and-seed.txt
+
+I asked for the schema first, before any migration or seed code. The plan
+was strong, but it did not match two decisions.
+
+- **The plan against DECISIONS.md.** The approvals table had one
+  expected_count. D-06 says the count is per channel. The dedupe rule did not
+  say which group the "lowest user_id" comes from. I made dedupe per channel:
+  SMS groups by phone, email groups by email. One opt-out in a group blocks
+  the send. The kept user is the lowest user_id that matches the segment and
+  opted in. This went into D-07.
+- **Migrations on main never change.** Claude planned to rewrite the
+  placeholder migration. It was already on main and applied, so goose would
+  not run it again on old volumes. I kept it and put the schema in a new file.
+  This is now a CLAUDE.md rule.
+- **Content after approval.** D-06 says approved content cannot change, but
+  nothing enforced it. Every content update now needs the right status and
+  version in its WHERE clause.
+- **Seed stability.** Event times are relative to now. I kept a gap around
+  the 30-day line (1-25 days and 35+ days), so counts do not move from one
+  day to the next. A test checks the gap.
+- **A false green.** The integration test skipped when the database URL was
+  missing. A skip shows green in CI. I changed it to a failure and made each
+  test roll back its rows.
+- **Review round.** The reviewer gave 1 warning and 4 notes. The warning was
+  a false positive: Claude proved with a verbose run that the test runs.
+  From the notes, I tightened the phone rule to Turkish mobiles only, made
+  email normalization independent of the database collation, and added an
+  invariant that a NULL contact means no recipient. Two accepted trade-offs
+  went into the README known limitations.
+- Result: 6 tables, 5000 deterministic users, and tests for the generated
+  columns. CI is green.
