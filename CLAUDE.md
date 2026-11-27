@@ -107,6 +107,11 @@ Known traps:
 - A lost-lease test must prove no counter and no status change.
 - SSE through the Vite dev proxy can buffer. Test the live dashboard through the proxy.
 
+## Notes for the campaign step
+
+- Only `segment.Compile` creates a `segment.Fragment`. A `Fragment{` literal elsewhere can carry a value in SQL text. `delivery.AllUsers` breaks this rule today. Replace it when you write the fan-out (D-11).
+- The preview counts can run in one `REPEATABLE READ` transaction. Then the matched and consented counts come from one snapshot (D-03).
+
 ## Dependencies
 
 - Ask the owner before you add a dependency (Go or npm).
