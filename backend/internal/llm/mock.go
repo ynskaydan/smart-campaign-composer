@@ -7,11 +7,14 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Mock is a deterministic LLM for tests and for runs without an API key (D-01).
 // It is visible in the UI and in /readyz (D-09). It reads keywords, not meaning.
-type Mock struct{}
+type Mock struct {
+	ChunkDelay time.Duration // wait between streamed parts. Zero in tests.
+}
 
 var (
 	daysRe   = regexp.MustCompile(`(\d+)\s*gun`)

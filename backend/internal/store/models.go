@@ -29,6 +29,7 @@ type Campaign struct {
 	DiscountPercent pgtype.Int4
 	CreatedAt       pgtype.Timestamptz
 	UpdatedAt       pgtype.Timestamptz
+	ContentSource   pgtype.Text
 }
 
 type Consent struct {

@@ -86,6 +86,23 @@ func AudienceQuery(ch Channel, f segment.Fragment) (string, []any, error) {
 
 // CountAudience counts the recipients per channel. It runs the audience query as a subquery.
 func CountAudience(ctx context.Context, q Querier, f segment.Fragment) (Counts, error) {
+	return aggregate(ctx, q, f, aggCount)
+}
+
+// MaxFirstNameRunes returns the length in characters of the longest first_name per channel.
+// Only kept users count (D-04, D-11). char_length counts characters, not bytes. An empty audience gives 0.
+func MaxFirstNameRunes(ctx context.Context, q Querier, f segment.Fragment) (Counts, error) {
+	return aggregate(ctx, q, f, aggMaxName)
+}
+
+// Fixed aggregate fragments over the audience subquery a. No request value reaches them.
+const (
+	aggCount   = "count(*)"
+	aggMaxName = "coalesce(max(char_length(a.first_name)), 0)"
+)
+
+// aggregate runs one fixed aggregate over the audience query of each channel.
+func aggregate(ctx context.Context, q Querier, f segment.Fragment, agg string) (Counts, error) {
 	var c Counts
 	for _, ch := range []Channel{SMS, Email} {
 		sql, args, err := AudienceQuery(ch, f)
@@ -93,8 +110,8 @@ func CountAudience(ctx context.Context, q Querier, f segment.Fragment) (Counts, 
 			return Counts{}, err
 		}
 		var n int
-		if err := q.QueryRow(ctx, "SELECT count(*) FROM ("+sql+") a", args...).Scan(&n); err != nil {
-			return Counts{}, fmt.Errorf("delivery: count %s: %w", ch, err)
+		if err := q.QueryRow(ctx, "SELECT "+agg+" FROM ("+sql+") a", args...).Scan(&n); err != nil {
+			return Counts{}, fmt.Errorf("delivery: %s %s: %w", agg, ch, err)
 		}
 		if ch == SMS {
 			c.SMS = n

@@ -358,3 +358,37 @@ func TestAudienceUnknownChannel(t *testing.T) {
 		t.Fatal("want error")
 	}
 }
+
+// D-04: the name budget at generation is the longest first_name of the kept users per channel.
+// It runs the same audience function. Runes, not bytes.
+func TestMaxFirstNameRunes(t *testing.T) {
+	tx := beginTx(t)
+	ctx := context.Background()
+	newUser(t, tx, "Şule", "konya") // 4 runes, 6 bytes
+	long := newUser(t, tx, "Muhammed Abdurrahman Süleyman", "konya")
+	setConsent(t, tx, long, "sms", "opted_out") // email only
+	noEmail := newUser(t, tx, "Çağlar Buğra", "konya")
+	setContact(t, tx, noEmail, nil, strp("0532 900 00 01")) // sms only
+	kept := newUser(t, tx, "Ali", "konya")
+	dup := newUser(t, tx, "Uzun İsimli Kullanıcı Adı X", "konya") // same phone as kept, higher id: not kept on sms
+	setContact(t, tx, kept, strp("kept@example.com"), strp("0532 900 00 02"))
+	setContact(t, tx, dup, strp("dup@example.com"), strp("+90 532 900 00 02"))
+	outside := newUser(t, tx, "Yalnızca Ankara Kullanıcısı Uzun Ad", "ankara")
+	_ = outside
+
+	got, err := delivery.MaxFirstNameRunes(ctx, tx, frag(t, rule(cityRule("konya"))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.SMS != 12 || got.Email != 29 {
+		t.Fatalf("got sms=%d email=%d, want 12 and 29", got.SMS, got.Email)
+	}
+
+	empty, err := delivery.MaxFirstNameRunes(ctx, tx, frag(t, rule(cityRule("eskisehir"))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if empty.SMS != 0 || empty.Email != 0 {
+		t.Fatalf("empty audience = %+v", empty)
+	}
+}

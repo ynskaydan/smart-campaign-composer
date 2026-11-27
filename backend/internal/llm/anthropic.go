@@ -46,15 +46,13 @@ var efforts = map[string]anthropic.OutputConfigEffort{
 	"high":   anthropic.OutputConfigEffortHigh,
 }
 
-// CompleteJSON runs one non-streaming call. It returns the joined text blocks and the stop reason.
-// On a refusal, refusal holds the explanation. ctx cancels the HTTP call (D-05).
-// name is for logs and for the mock. The real API does not need it.
-func (a *Anthropic) CompleteJSON(ctx context.Context, name, system, user string, schema map[string]any, effort string) (text, stopReason, refusal string, err error) {
+// params builds the request. It sends output_config.effort and output_config.format only (D-03, D-05).
+func (a *Anthropic) params(system, user string, schema map[string]any, effort string) (anthropic.MessageNewParams, error) {
 	eff, ok := efforts[effort]
 	if !ok {
-		return "", "", "", fmt.Errorf("llm: unknown effort %q", effort)
+		return anthropic.MessageNewParams{}, fmt.Errorf("llm: unknown effort %q", effort)
 	}
-	msg, err := a.client.Messages.New(ctx, anthropic.MessageNewParams{
+	return anthropic.MessageNewParams{
 		Model:     a.model,
 		MaxTokens: maxTokens,
 		System:    []anthropic.TextBlockParam{{Text: system}},
@@ -63,7 +61,18 @@ func (a *Anthropic) CompleteJSON(ctx context.Context, name, system, user string,
 			Effort: eff,
 			Format: anthropic.JSONOutputFormatParam{Schema: schema},
 		},
-	})
+	}, nil
+}
+
+// CompleteJSON runs one non-streaming call. It returns the joined text blocks and the stop reason.
+// On a refusal, refusal holds the explanation. ctx cancels the HTTP call (D-05).
+// name is for logs and for the mock. The real API does not need it.
+func (a *Anthropic) CompleteJSON(ctx context.Context, name, system, user string, schema map[string]any, effort string) (text, stopReason, refusal string, err error) {
+	p, err := a.params(system, user, schema, effort)
+	if err != nil {
+		return "", "", "", err
+	}
+	msg, err := a.client.Messages.New(ctx, p)
 	if err != nil {
 		return "", "", "", fmt.Errorf("llm: %s: %w", name, err)
 	}
@@ -77,6 +86,52 @@ func (a *Anthropic) CompleteJSON(ctx context.Context, name, system, user string,
 	stopReason = string(msg.StopReason)
 	if stopReason == "refusal" {
 		refusal = msg.StopDetails.Explanation
+	}
+	return b.String(), stopReason, refusal, nil
+}
+
+// StreamJSON runs one streaming call (D-05). onText gets each text_delta of a text block.
+// thinking_delta and signature_delta are skipped. The stop reason and the refusal
+// explanation come from message_delta. An error event in the stream returns an error.
+// ctx cancels the HTTP call (D-05 F7).
+func (a *Anthropic) StreamJSON(ctx context.Context, name, system, user string, schema map[string]any, effort string, onText func(string)) (text, stopReason, refusal string, err error) {
+	p, err := a.params(system, user, schema, effort)
+	if err != nil {
+		return "", "", "", err
+	}
+	stream := a.client.Messages.NewStreaming(ctx, p)
+	defer func() { _ = stream.Close() }()
+
+	textBlocks := map[int64]bool{}
+	var b strings.Builder
+	write := func(s string) {
+		if s == "" {
+			return
+		}
+		b.WriteString(s)
+		onText(s)
+	}
+	for stream.Next() {
+		ev := stream.Current()
+		switch ev.Type {
+		case "content_block_start":
+			if ev.ContentBlock.Type == "text" {
+				textBlocks[ev.Index] = true
+				write(ev.ContentBlock.Text)
+			}
+		case "content_block_delta":
+			if textBlocks[ev.Index] && ev.Delta.Type == "text_delta" {
+				write(ev.Delta.Text)
+			}
+		case "message_delta":
+			stopReason = string(ev.Delta.StopReason)
+			if stopReason == "refusal" {
+				refusal = ev.Delta.StopDetails.Explanation
+			}
+		}
+	}
+	if err := stream.Err(); err != nil {
+		return "", "", "", fmt.Errorf("llm: %s: %w", name, err)
 	}
 	return b.String(), stopReason, refusal, nil
 }

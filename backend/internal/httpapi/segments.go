@@ -79,11 +79,7 @@ func (s *server) previewSegment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if errs := segment.Validate(*req.Rule); len(errs) > 0 {
-		items := make([]map[string]string, len(errs))
-		for i, e := range errs {
-			items[i] = map[string]string{"field": e.Field, "message": e.Message}
-		}
-		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": "invalid_rule", "errors": items})
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": "invalid_rule", "errors": fieldErrors(errs)})
 		return
 	}
 	frag, err := segment.Compile(*req.Rule, s.Now(), 1)

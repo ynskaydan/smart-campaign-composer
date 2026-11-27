@@ -8,11 +8,14 @@ package llm_test
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/ynskaydan/smart-campaign-composer/backend/internal/content"
 	"github.com/ynskaydan/smart-campaign-composer/backend/internal/llm"
 	"github.com/ynskaydan/smart-campaign-composer/backend/internal/segment"
 )
@@ -87,4 +90,76 @@ func describe(r segment.Result) string {
 		return r.Reason
 	}
 	return segment.Describe(r.Rule)
+}
+
+// streamCounter records the text deltas and the stop reason of each streamed call.
+type streamCounter struct {
+	inner  content.Streamer
+	deltas []int
+	texts  []string
+	stops  []string
+}
+
+func (s *streamCounter) StreamJSON(ctx context.Context, name, system, user string, schema map[string]any, effort string, onText func(string)) (string, string, string, error) {
+	n := 0
+	var joined strings.Builder
+	text, stop, refusal, err := s.inner.StreamJSON(ctx, name, system, user, schema, effort, func(d string) {
+		n++
+		joined.WriteString(d)
+		onText(d)
+	})
+	s.deltas = append(s.deltas, n)
+	s.texts = append(s.texts, joined.String())
+	s.stops = append(s.stops, stop)
+	if err == nil && joined.String() != text {
+		return "", "", "", fmt.Errorf("joined deltas differ from the returned text")
+	}
+	return text, stop, refusal, err
+}
+
+// D-05: structured output streams as text_delta of a text block. The API must accept the content schema.
+func TestAPIContentStreamsTextDelta(t *testing.T) {
+	key := apiKey(t)
+	for _, model := range []string{"claude-sonnet-5-5", "claude-opus-5-5"} {
+		t.Run(model, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+			defer cancel()
+			s := &streamCounter{inner: llm.NewAnthropic(key, model, "")}
+			in := content.Input{
+				Brief:    "Son 30 günde sepetine ürün ekleyip alışveriş yapmayan İstanbul'daki kullanıcılara %30 indirim hatırlatması gönder. Samimi ama kısa olsun.",
+				RuleText: "son 30 günde sepete ürün ekleyip sonra satın almayan ve İstanbul'da yaşayan",
+				Limits:   content.Limits{SMSNameRunes: 29, EmailNameRunes: 29},
+			}
+			fields := 0
+			start := time.Now()
+			res, err := content.Generate(ctx, s, in, func(e content.Event) {
+				if e.Type == content.EventField {
+					fields++
+				}
+			})
+			t.Logf("calls=%d deltas=%v stops=%v field events=%d time=%s", len(s.deltas), s.deltas, s.stops, fields, time.Since(start))
+			var nr *content.ErrNeedsReview
+			switch {
+			case errors.As(err, &nr):
+				t.Logf("needs_review (not a failure of this test): %v", nr)
+			case err != nil:
+				// A 400 about the schema shows here with the API message.
+				t.Fatalf("Generate: %v", err)
+			default:
+				t.Logf("content: %+v", res.Content)
+			}
+			if len(s.deltas) == 0 || s.deltas[0] < 2 {
+				t.Fatalf("first call had %v text deltas, want more than 1", s.deltas)
+			}
+			if s.stops[0] != "end_turn" {
+				t.Fatalf("stop_reason = %q", s.stops[0])
+			}
+			if _, err := content.Decode(s.texts[0]); err != nil {
+				t.Fatalf("joined text_delta does not decode: %v\n%s", err, s.texts[0])
+			}
+			if fields < 3 {
+				t.Fatalf("field events = %d, the partial parser saw no stream", fields)
+			}
+		})
+	}
 }

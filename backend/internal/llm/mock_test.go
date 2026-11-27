@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ynskaydan/smart-campaign-composer/backend/internal/content"
 	"github.com/ynskaydan/smart-campaign-composer/backend/internal/segment"
 )
 
@@ -101,5 +102,58 @@ func TestMockHonoursCancelledContext(t *testing.T) {
 func TestMockCitiesEqualSegmentCities(t *testing.T) {
 	if !reflect.DeepEqual(mockCities, segment.Cities) {
 		t.Fatalf("mockCities = %v, segment.Cities = %v", mockCities, segment.Cities)
+	}
+}
+
+func mockContent(t *testing.T, m Mock, brief string) (content.Content, int) {
+	t.Helper()
+	chunks := 0
+	text, stop, refusal, err := m.StreamJSON(context.Background(), content.CallName, "sys",
+		"Brief:\n<brief>\n"+brief+"\n</brief>\n", content.OutputSchema(), "low", func(string) { chunks++ })
+	if err != nil || stop != "end_turn" || refusal != "" {
+		t.Fatalf("err=%v stop=%q refusal=%q", err, stop, refusal)
+	}
+	c, err := content.Decode(text)
+	if err != nil {
+		t.Fatalf("mock output does not decode: %v\n%s", err, text)
+	}
+	lim := content.EffectiveLimits(content.Limits{SMSNameRunes: 29, EmailNameRunes: 29})
+	lim.Brief = brief
+	if is := content.Validate(c, lim, content.FromLLM); len(is) > 0 {
+		t.Fatalf("mock content is invalid: %v", is)
+	}
+	return c, chunks
+}
+
+func TestMockContent(t *testing.T) {
+	brief := "Son 30 günde sepetine ürün ekleyip alışveriş yapmayan İstanbul'daki kullanıcılara %30 indirim hatırlatması gönder. Samimi ama kısa olsun."
+	c, chunks := mockContent(t, Mock{}, brief)
+	if c.DiscountPercent == nil || *c.DiscountPercent != 30 || !strings.Contains(c.SMSText, content.Variable) {
+		t.Fatalf("content = %+v", c)
+	}
+	if chunks < 5 {
+		t.Fatalf("chunks = %d, the mock must stream in parts", chunks)
+	}
+	again, _ := mockContent(t, Mock{}, brief)
+	if again.SMSText != c.SMSText || again.EmailBody != c.EmailBody || *again.DiscountPercent != *c.DiscountPercent {
+		t.Fatal("mock is not deterministic")
+	}
+	for _, b := range []string{"yüzde 15 indirim duyur", "20% indirim", "Sepet hatırlatması gönder"} {
+		c, _ := mockContent(t, Mock{}, b)
+		want := map[string]int{"yüzde 15 indirim duyur": 15, "20% indirim": 20, "Sepet hatırlatması gönder": 0}[b]
+		if c.DiscountPercent == nil || *c.DiscountPercent != want {
+			t.Errorf("%q: discount = %v, want %d", b, c.DiscountPercent, want)
+		}
+	}
+}
+
+func TestMockContentCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, _, _, err := (Mock{}).StreamJSON(ctx, content.CallName, "s", "u", nil, "low", func(string) {}); err == nil {
+		t.Fatal("want ctx error")
+	}
+	if _, _, _, err := (Mock{}).StreamJSON(context.Background(), "other", "s", "u", nil, "low", func(string) {}); err == nil {
+		t.Fatal("want unknown call error")
 	}
 }

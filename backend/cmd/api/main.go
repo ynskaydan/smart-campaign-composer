@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ynskaydan/smart-campaign-composer/backend/internal/campaign"
+	"github.com/ynskaydan/smart-campaign-composer/backend/internal/content"
 	"github.com/ynskaydan/smart-campaign-composer/backend/internal/delivery"
 	"github.com/ynskaydan/smart-campaign-composer/backend/internal/httpapi"
 	"github.com/ynskaydan/smart-campaign-composer/backend/internal/llm"
@@ -23,7 +25,12 @@ import (
 var (
 	_ segment.Completer = llm.Mock{}
 	_ segment.Completer = (*llm.Anthropic)(nil)
+	_ content.Streamer  = llm.Mock{}
+	_ content.Streamer  = (*llm.Anthropic)(nil)
 )
+
+// mockChunkDelay lets the UI show the mock stream (D-09).
+const mockChunkDelay = 40 * time.Millisecond
 
 func main() {
 	if err := run(); err != nil {
@@ -57,11 +64,14 @@ func run() error {
 	defer pool.Close()
 
 	var completer segment.Completer = llm.Mock{}
+	var streamer content.Streamer = llm.Mock{ChunkDelay: mockChunkDelay}
 	if cfg.MockLLM() {
 		slog.Warn("api: MOCK LLM active. ANTHROPIC_API_KEY is empty (D-01, D-09)")
 	} else {
-		completer = llm.NewAnthropic(cfg.AnthropicAPIKey, cfg.AnthropicModel, "")
+		a := llm.NewAnthropic(cfg.AnthropicAPIKey, cfg.AnthropicModel, "")
+		completer, streamer = a, a
 	}
+	campaigns := &campaign.Service{DB: pool, LLM: streamer, Now: time.Now}
 
 	router := httpapi.NewRouter(httpapi.Deps{
 		Token:   cfg.AppToken,
@@ -72,7 +82,8 @@ func run() error {
 		CountAudience: func(ctx context.Context, f segment.Fragment) (delivery.Counts, error) {
 			return delivery.CountAudience(ctx, pool, f)
 		},
-		Ping: pool.Ping,
+		Ping:      pool.Ping,
+		Campaigns: campaigns,
 	})
 
 	// No WriteTimeout: the SSE route needs long-lived responses (D-09).

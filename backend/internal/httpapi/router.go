@@ -10,7 +10,10 @@ import (
 	"github.com/ynskaydan/smart-campaign-composer/backend/internal/segment"
 )
 
-const defaultGenerateTimeout = 60 * time.Second
+const (
+	defaultGenerateTimeout = 60 * time.Second // segment generate (D-12)
+	defaultContentTimeout  = 90 * time.Second // content generate with repairs (D-12)
+)
 
 // Deps are the collaborators of the handlers. The consumer defines them as plain functions.
 type Deps struct {
@@ -20,10 +23,13 @@ type Deps struct {
 
 	// GenerateTimeout limits one /generate request, with its repair calls. Zero means 60 s.
 	GenerateTimeout time.Duration
+	// ContentTimeout limits one content generation, with its repair calls. Zero means 90 s.
+	ContentTimeout time.Duration
 
 	Generate      func(ctx context.Context, brief string) (segment.Result, error)
 	CountAudience func(ctx context.Context, f segment.Fragment) (delivery.Counts, error)
 	Ping          func(ctx context.Context) error
+	Campaigns     Campaigns
 }
 
 // NewRouter returns the api handler with all routes.
@@ -34,6 +40,9 @@ func NewRouter(d Deps) http.Handler {
 	if d.GenerateTimeout == 0 {
 		d.GenerateTimeout = defaultGenerateTimeout
 	}
+	if d.ContentTimeout == 0 {
+		d.ContentTimeout = defaultContentTimeout
+	}
 	s := &server{d}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", healthz)
@@ -41,6 +50,10 @@ func NewRouter(d Deps) http.Handler {
 	api := http.NewServeMux()
 	api.HandleFunc("POST /api/segments/generate", s.generateSegment)
 	api.HandleFunc("POST /api/segments/preview", s.previewSegment)
+	api.HandleFunc("POST /api/campaigns", s.createCampaign)
+	api.HandleFunc("GET /api/campaigns/{id}", s.getCampaign)
+	api.HandleFunc("POST /api/campaigns/{id}/content/generate", s.generateContent)
+	api.HandleFunc("PUT /api/campaigns/{id}/content", s.editContent)
 	mux.Handle("/api/", bearerAuth(d.Token, api))
 	return mux
 }
