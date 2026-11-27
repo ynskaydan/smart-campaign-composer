@@ -29,7 +29,7 @@ The worker, rate limiter and live dashboard need concurrency and streaming.
 - Database: PostgreSQL. Access: `pgx` + `sqlc` for static queries.
 - Segment compiler: written by hand, with a placeholder counter. No query builder.
 - Migrations: `goose`, in a separate `migrate` service (D-09).
-- LLM: `anthropic-sdk-go` **v2.15.0** (pinned). `internal/llm` gives two concrete types: Anthropic and mock. Each consumer package defines its own small interface. There is no shared `LLMClient` interface (D-11). The mock is used in tests and when no API key is set.
+- LLM: `anthropic-sdk-go` **v2.9.0** (pinned, see "SDK version" below). `internal/llm` gives two concrete types: Anthropic and mock. Each consumer package defines its own small interface. There is no shared `LLMClient` interface (D-11). The mock is used in tests and when no API key is set.
 - Model: from `ANTHROPIC_MODEL`. Default: `claude-sonnet-5-5`. `.env.example` contains both `ANTHROPIC_API_KEY` and `ANTHROPIC_MODEL`.
 - `ANTHROPIC_MODEL` is checked against an allowlist: `claude-sonnet-5-5`, `claude-opus-5-5`. Any other value fails at startup.
 - Frontend: Vue 3 + Vite + TypeScript + Pinia. Tests: Vitest.
@@ -49,9 +49,12 @@ The worker, rate limiter and live dashboard need concurrency and streaming.
 - There are two query styles: sqlc for static queries; the segment compiler's WHERE fragment for dynamic queries.
 - The fan-out `INSERT ... SELECT` is dynamic. The audience function in `delivery` builds it with the segment compiler's WHERE fragment, not with sqlc (D-11). It needs its own tests.
 - The mock LLM must be visible in the UI and in `/readyz` (D-09).
-- Verified in SDK source v2.15.0 (`message.go`, commit `548df0f`): `OutputConfigParam` has `Format JSONOutputFormatParam` and `Effort OutputConfigEffort`. `JSONOutputFormatParam` has `Schema map[string]any`. Streamed text arrives as `TextDelta{Text}`.
+- Verified in SDK source v2.9.0 and v2.15.0 (`message.go`): `OutputConfigParam` has `Format JSONOutputFormatParam` and `Effort OutputConfigEffort`. `JSONOutputFormatParam` has `Schema map[string]any`. Streamed text arrives as `TextDelta{Text}`.
 - The model is configurable, but some request parameters are not valid on every model. Requests send only parameters valid on both allowlisted models (D-05).
 - A new model needs an allowlist change and a test run.
+- **SDK version.** v2.9.0 was released on 2026-11-10. It is the newest v2 release that is at least 14 days old, the same cooldown as npm (D-01). Every v2 release from v2.0.0 to v2.15.0 and v1.84.0 have the types that we use. `OutputConfigParam` is identical in v2.9.0 and v2.15.0. The v2.10.0 to v2.15.0 changelogs list no Messages API change. Move to a newer release only with the owner.
+- **Client uses only what the app passes.** `anthropic.NewClient` reads `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_PROFILE` and `ANTHROPIC_BASE_URL` by default. A stray `ANTHROPIC_BASE_URL` would send the key to another host. `llm.NewAnthropic` passes `WithoutEnvironmentDefaults`, the key and a fixed base URL. A test sets the variables and checks that they have no effect.
+- v2.9.0 sends the API key as `Authorization: Bearer`, not `x-api-key`. The live API accepted it (see Verification log).
 
 ### AI contribution
 - AI listed "Go or PHP" and the live transport (polling, SSE, WebSocket) as open questions. The owner selected the stack.
@@ -59,6 +62,8 @@ The worker, rate limiter and live dashboard need concurrency and streaming.
 - AI said this reason was wrong: dynamic queries make *a compiler* necessary, not squirrel. AI gave counterpoints for keeping squirrel.
 - The owner removed squirrel and agreed that the original reason was wrong.
 - AI verified the SDK types. The owner chose the pinned version, the model configuration and the allowlist.
+- AI listed the options for the SDK version and checked the types in the module zips. The owner chose v2.9.0 (14-day cooldown).
+- The owner asked whether `NewClient` reads environment variables. It does. AI changed the client to ignore them and added tests.
 - **Later change (D-11).** AI found that a single `LLMClient` interface conflicts with the rule "the consumer defines the interface". The owner replaced it with concrete types in `llm` and one interface per consumer.
 
 ---
@@ -151,6 +156,13 @@ Call mechanism:
 - More than 50% of the users who have consent on that channel: warning.
 - The segment call does not stream. Effort: `medium`. No `thinking` parameter (D-05).
 - Index on `events (user_id, type, occurred_at)`.
+- **Predicates (first release):** `abandoned_cart{days}`, `city_in{cities}`, `purchased_within{days}`, `no_purchase_within{days}`.
+- **Rule shape:** an AND of predicates. Each type is used at most once. At most 10 predicates. `days` is 1 to 365. OR inside a list is allowed only for `city_in`. A free AND/OR tree needs a recursive schema and the API rejects recursion.
+- **Contradiction block.** `purchased_within{a}` with `no_purchase_within{b}` and `a <= b` always matches 0 users. The validator blocks it. `purchased_within{60}` with `no_purchase_within{30}` is valid (lapsed buyers).
+- **Repair loop (as D-05).** Decode or validation errors go back to the model with the error list. Maximum 2 repair attempts, then `ErrNeedsReview`. A repair call is a new single-turn request with the brief, the previous output as quoted data and the errors. It does not replay an assistant turn. API errors, `refusal` and `max_tokens` do not use a repair attempt.
+- The rule text joins predicates with "ve". Cities inside `city_in` are joined with "veya".
+- The audience function is one query with fixed fragments (`delivery.AudienceQuery`). The preview count and the fan-out use it.
+- The preview API returns warning codes only: `channel_empty` (per channel), `all_empty` and `over_half` (per channel, more than 50% of the consented users). The frontend owns the text.
 
 ### Why
 - LLM output never becomes SQL.
@@ -178,6 +190,8 @@ Call mechanism:
 - AI found the ambiguity of `no_event_after{ref}` and suggested considering one combined `abandoned_cart{days}` predicate. The owner adopted it and wrote the exact meaning.
 - AI found: the 50% warning misses an inverted rule; the denominator was undefined; an empty rule selects everyone; the 0-recipient check ran at two times. The owner accepted these and chose the denominator, the empty-rule block and the per-channel drop rule.
 - AI proposed backend-generated rule text and the events index. The owner accepted both.
+- AI listed options for the predicate list, AND-only or AND/OR, and the preview endpoint. The owner chose the 4 predicates, AND only and generate + preview endpoints.
+- AI noted that a nested AND/OR tree needs recursion, which the API rejects. The owner found the `purchased_within` / `no_purchase_within` contradiction, and asked for the repair loop to follow D-11. AI added both.
 - **Correction.** In review round 2, AI said "a forced tool_choice is not compatible with extended thinking". Verification showed this is true only for manual extended thinking (`thinking.type: "enabled"`).
 - **Missed in review, found in verification.** AI did not see during the review that current models reject a forced `tool_choice` (400). AI listed M1, M2 and M3. The owner chose M3.
 - The owner chose effort `medium` for the segment call.
@@ -632,11 +646,46 @@ SSE broadcaster (D-09):
 
 ---
 
+## D-12 API authentication
+
+**Status:** Accepted.
+
+### Context
+`POST /api/segments/generate` is the first route that spends money on the paid API. Without authentication, any client that can reach port 8080 can use the key.
+The case brief has no authentication requirement. The out-of-scope list sets "one user with a simple token".
+
+### Options
+- No authentication now. Add it with the campaign step.
+- One static bearer token on `/api/*`.
+
+### Decision
+- `Authorization: Bearer <APP_TOKEN>` on every `/api/*` route. Constant-time compare. The scheme is case-insensitive.
+- An empty `APP_TOKEN` fails at startup, and the middleware rejects every request when the token is empty.
+- `/healthz` and `/readyz` stay open. `/metrics` stays open (D-09).
+- Compose uses `dev-token` when `APP_TOKEN` is not set. This is for local development only.
+- Compose binds the API port to `127.0.0.1`. The public default token is then not reachable from the network.
+- At startup the api logs a warning when `ANTHROPIC_API_KEY` is set and `APP_TOKEN` is `dev-token`.
+- `POST /api/segments/generate` has a 60 s timeout for the whole request, including repair calls. A timeout returns `504 llm_timeout`.
+
+### Why
+- The paid route must not be open from the first commit.
+- One token matches the one-user scope. Real user accounts are out of scope.
+
+### Consequences
+- The token does not limit cost. A rate limit per token is out of scope. The 60 s timeout bounds the time of one request.
+- The frontend sends the token. A browser app cannot keep a shared secret. This is accepted for the case.
+
+### AI contribution
+- AI proposed to add authentication later. The owner asked whether it should come now, and AI agreed because the generate route calls the paid API.
+- The `security-reviewer` agent found that the public default token and an open port together let a network user spend a real key. The owner chose both fixes: bind to `127.0.0.1` and log a startup warning. The owner added the 60 s timeout.
+
+---
+
 ## Out of scope (listed in README as limitations)
 
 Multi-tenancy, İYS, quiet hours, delivery receipts (DLR), circuit breaker, adaptive throttling, pause/resume, cross-campaign dedupe, fairness between campaigns, grapheme counting.
 
-Auth: one user with a simple token.
+Auth: one user with a simple token (D-12). Cost limit per token.
 
 **AI contribution:** AI raised multi-tenancy, İYS, quiet hours, DLR, circuit breaker and pause/resume as open questions or risks. The owner put them out of scope and chose the auth model.
 
@@ -655,3 +704,12 @@ Auth: one user with a simple token.
 | Schema subset limits apply to structured outputs. | **True.** "Both JSON outputs and strict tool use share these limitations." | "Structured outputs" → "JSON Schema limitations" |
 | Thinking can be disabled on Sonnet 5.5 / Opus 5.5. | **No** with `type: "disabled"` (400 on both). Sonnet 5.5: `between_tools` turns off up-front thinking at effort `high` or below. Opus 5.5: always on. `low` effort is supported on both. | "Thinking troubleshooting"; "Effort" |
 | Go SDK has the structured-output types. | **True.** `OutputConfigParam.Format JSONOutputFormatParam{Schema map[string]any}`. | SDK source `message.go`, v2.15.0 |
+| Segment schema (`anyOf` inside `result`) is accepted by the live API. | **Not verified yet.** Not yet run against the live API (billing). All 4 calls of `make test-api` returned 400 "credit balance too low". Billing runs before request validation, so the schema was not checked. Auth header accepted. | `make test-api`, owner run, 2026-11-27 |
+| The live API accepts the key sent as `Authorization: Bearer`. | **True.** No 401. The 400 was a billing error, which comes after authentication. | Same run |
+| `NewClient` reads environment variables. | **True.** `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_PROFILE`, `ANTHROPIC_BASE_URL`. `option.WithoutEnvironmentDefaults()` turns this off. | SDK source v2.9.0, `client.go` and `option/requestoption.go` |
+| SDK v2.9.0 sends the API key as `Authorization: Bearer`. | **True.** `option.WithAPIKey` sets the `authorization` header. | SDK source v2.9.0, `option/requestoption.go`; unit test with a fake server |
+| `OutputConfigParam{Effort, Format}`, `JSONOutputFormatParam{Schema, Type}`, `StopReasonRefusal` and `RefusalStopDetails` exist from v2.0.0 to v2.15.0 and in v1.84.0. | **True.** `OutputConfigParam` is identical in v2.9.0 and v2.15.0. | Module zips from proxy.golang.org, `message.go` |
+| v2.10.0 to v2.15.0 change the Messages API. | **No.** The changelogs list Admin API, sessions, tools and docs changes. | `CHANGELOG.md` in the v2.15.0 module zip |
+| v2.9.0 age. | Released 2026-11-10. v2.15.0 was released 2026-11-24. | proxy.golang.org `.info` |
+| `golangci-lint` v2.15.0 age. | Released 2026-10-16. It is the latest v2 release (42 days old on 2026-11-27). | proxy.golang.org `.info` |
+| `govulncheck` on the new dependencies. | `GO-2026-6975` in `go.opentelemetry.io/otel@v1.33.0` (via the SDK). Fixed in v1.47.0 (released 2026-10-02). The code does not call it. `make vuln` exits 0, so CI passes. No bump. | `make vuln`, exit code checked, 2026-11-27 |

@@ -1,16 +1,16 @@
 # CLAUDE.md — Smart Campaign Composer
 
-Case brief: `docs/case.md`. Decisions and reasons: `DECISIONS.md` (D-01 … D-11).
+Case brief: `docs/case.md`. Decisions and reasons: `DECISIONS.md` (D-01 … D-12).
 Read the related D-xx entry before you change a design. Do not change a decision without the owner.
 
 ## Commands
 
 - `docker compose up` — full stack: db, migrate, seed, api, worker, mock provider, frontend. No `.env` needed.
 - `make test` — Go tests (unit + PostgreSQL, `campaign_test` database) and frontend tests (Vitest). Runs inside Docker. Mock LLM. No API key.
-- `make test-api` — real Claude API tests only (schema accepted, `text_delta` stream). Build tag. Needs `ANTHROPIC_API_KEY`. (TODO)
+- `make test-api` — real Claude API tests only. Build tag `apitest`. Needs `ANTHROPIC_API_KEY` in your shell. Spends tokens. Today: schema accepted. The `text_delta` stream test is TODO.
 - `make generate` — run `sqlc generate` (Docker).
 - `make migrate` — run app goose migrations through the `migrate` compose service.
-- `make lint` — (TODO) Tools not decided. Ask the owner.
+- `make lint` — `golangci-lint` for Go (staticcheck, errcheck, unused, ineffassign, gosec; config `backend/.golangci.yml`) and `vue-tsc` for the frontend. CI runs it. A `//nolint` needs a reason.
 
 ## Folder map (D-11)
 
@@ -56,6 +56,7 @@ Module rules:
 - A 429 pauses the whole channel until `Retry-After` (seconds or HTTP date, max 5 min). Other 4xx: permanent failure, except the idempotent replay `200` (D-08).
 - Check `stop_reason` before parsing LLM output. Only `end_turn` is parsed (D-03, D-05).
 - API errors (429, 529) do not use a repair attempt. Max 2 repair attempts, then `needs_review` (D-05).
+- The Anthropic client uses only what the app passes. It ignores SDK environment variables (`WithoutEnvironmentDefaults`, fixed base URL) (D-01).
 - Requests send `output_config.effort` only. Never send `thinking`. No forced `tool_choice` (D-03, D-05).
 - `ANTHROPIC_MODEL` must be in the allowlist. Else fail at startup (D-01).
 - SMS limit: 160 runes. Email subject: 80 runes. Check at generation (template) and at approval (longest `first_name`) (D-04).
@@ -67,6 +68,9 @@ Module rules:
 - A migration on main never changes. Add a new file.
 - Time calculations for segments use `Europe/Istanbul` (D-06).
 - The mock LLM is visible: UI banner and `/readyz` flag (D-09).
+- `/api/*` needs `Authorization: Bearer $APP_TOKEN`. An empty token rejects every request. `/healthz` and `/readyz` are open. Compose binds the API to `127.0.0.1`. The api logs a warning when a real key is set and the token is `dev-token` (D-12).
+- `POST /api/segments/generate` has a 60 s timeout. Timeout: `504` (D-12).
+- The preview API returns warning codes only (`channel_empty`, `all_empty`, `over_half`). The frontend owns the text.
 
 ## Forbidden patterns
 
@@ -88,6 +92,7 @@ Module rules:
 
 ## Testing rules
 
+- A test fails: find the cause first. Do not change the test to make it pass. State the cause. Then fix the code or the test, and say which one and why.
 - Tests run without an API key. Unit tests use a fake of the consumer's interface. The app uses the mock in `llm`.
 - Real Claude API tests run only with `make test-api`, behind a build tag. `make test` never calls the API.
 - Mock provider failure injection is seeded. Tests set the seed. No unseeded randomness.
@@ -106,7 +111,7 @@ Known traps:
 
 - Ask the owner before you add a dependency (Go or npm).
 - Before you suggest one: check that it exists, check the latest release date and the maintenance status. Give the source.
-- `anthropic-sdk-go` is pinned at v2.15.0. Do not upgrade without the owner.
+- `anthropic-sdk-go` is pinned at v2.9.0 (D-01). Do not upgrade without the owner.
 - Verify SDK types and API behavior in the SDK source or live docs. Do not trust memory. Add new findings to the `## Verification log` table at the end of `DECISIONS.md`.
 
 ## Before a commit

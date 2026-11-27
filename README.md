@@ -15,7 +15,7 @@ Status: skeleton. The services start, but they do not have features yet.
 docker compose up --build
 ```
 
-- API: http://localhost:8080/healthz
+- API: http://localhost:8080/healthz and `/readyz`. The port is bound to localhost only. Routes under `/api/` need `Authorization: Bearer dev-token` (set `APP_TOKEN` to change it, D-12).
 - Frontend: http://localhost:5173
 
 No `.env` is necessary. Without an API key, the app will use a mock LLM. When the LLM features exist, copy `.env.example` to `.env` and set `ANTHROPIC_API_KEY` to use the real Claude API.
@@ -25,6 +25,8 @@ No `.env` is necessary. Without an API key, the app will use a mock LLM. When th
 | Command | What it does |
 |---|---|
 | `make test` | Go and frontend tests, in Docker |
+| `make lint` | golangci-lint (Go) and vue-tsc (frontend), in Docker |
+| `make test-api` | Real Claude API tests. Needs `ANTHROPIC_API_KEY` in your shell. Spends tokens |
 | `make vuln` | Go vulnerability check (govulncheck) |
 | `make secrets` | Secret scan of the git history (gitleaks) |
 | `make audit` | npm audit, fails on high or critical |
