@@ -68,8 +68,11 @@ services:
         required: false
     environment:
       DATABASE_URL: *app-db-url
+      # Local development token. Set APP_TOKEN in .env for anything else.
+      APP_TOKEN: ${APP_TOKEN:-dev-token}
     ports:
-      - "8080:8080"
+      # Localhost only. The default APP_TOKEN is public (D-12).
+      - "127.0.0.1:8080:8080"
     depends_on: *after-setup
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:8080/healthz"]

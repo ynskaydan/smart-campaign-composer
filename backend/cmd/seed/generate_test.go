@@ -11,7 +11,7 @@ import (
 
 var testNow = time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
 
-func gen() Dataset { return generate(rand.New(rand.NewPCG(42, 1)), testNow) }
+func gen() Dataset { return generate(rand.New(rand.NewPCG(42, 1)), testNow) } //nolint:gosec // Fixed seed for deterministic tests.
 
 func TestGenerateIsDeterministic(t *testing.T) {
 	if !reflect.DeepEqual(gen(), gen()) {

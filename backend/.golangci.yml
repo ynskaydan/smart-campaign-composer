@@ -1,0 +1,16 @@
+# golangci-lint v2. Small set on purpose. Add a linter only with a reason.
+version: "2"
+
+run:
+  timeout: 5m
+  build-tags:
+    - apitest # lint the real-API tests too
+
+linters:
+  default: none
+  enable:
+    - staticcheck   # bugs and API misuse (includes the old gosimple and stylecheck checks)
+    - errcheck      # unchecked errors
+    - unused        # dead code
+    - ineffassign   # assignments that are never read
+    - gosec         # security patterns

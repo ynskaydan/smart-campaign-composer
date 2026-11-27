@@ -1,8 +1,10 @@
-.PHONY: up down test test-go test-frontend migrate generate vuln secrets audit test-api lint
+.PHONY: up down test test-go test-frontend migrate generate vuln secrets audit test-api lint lint-go lint-frontend
 
 COMPOSE := docker compose
 SQLC_IMAGE := sqlc/sqlc:1.31.1
 GOVULNCHECK := golang.org/x/vuln/cmd/govulncheck@v1.9.0
+# Pinned. Release date 2026-10-16 (14-day rule). Config: backend/.golangci.yml.
+GOLANGCI_LINT := github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
 GITLEAKS_IMAGE := zricethezav/gitleaks:v8.30.1
 
 up:
@@ -39,8 +41,17 @@ secrets:
 audit:
 	$(COMPOSE) --profile test run --rm --build test-frontend npm audit --audit-level=high
 
+# Real Claude API tests (build tag apitest). Needs ANTHROPIC_API_KEY in your shell. Spends tokens.
+# The text_delta stream test is TODO (content step).
 test-api:
-	@echo "TODO: real Claude API tests (build tag). Not set up yet." >&2; exit 1
+	@test -n "$$ANTHROPIC_API_KEY" || { echo "ANTHROPIC_API_KEY is not set" >&2; exit 1; }
+	$(COMPOSE) --profile test run --rm --build --no-deps -e ANTHROPIC_API_KEY test-go go test -tags apitest -count=1 -v -run API ./internal/llm/...
 
-lint:
-	@echo "TODO: lint tools not decided. Ask the owner." >&2; exit 1
+# Go: golangci-lint (staticcheck, errcheck, unused, ineffassign, gosec). Frontend: vue-tsc only.
+lint: lint-go lint-frontend
+
+lint-go:
+	$(COMPOSE) --profile test run --rm --build --no-deps test-go go run $(GOLANGCI_LINT) run ./...
+
+lint-frontend:
+	$(COMPOSE) --profile test run --rm --build test-frontend npm run type-check

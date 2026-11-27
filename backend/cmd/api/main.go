@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -11,36 +12,96 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ynskaydan/smart-campaign-composer/backend/internal/delivery"
 	"github.com/ynskaydan/smart-campaign-composer/backend/internal/httpapi"
+	"github.com/ynskaydan/smart-campaign-composer/backend/internal/llm"
+	"github.com/ynskaydan/smart-campaign-composer/backend/internal/platform"
+	"github.com/ynskaydan/smart-campaign-composer/backend/internal/segment"
+)
+
+// Both concrete LLM types must fit the interface of the consumer (D-11).
+var (
+	_ segment.Completer = llm.Mock{}
+	_ segment.Completer = (*llm.Anthropic)(nil)
 )
 
 func main() {
+	if err := run(); err != nil {
+		slog.Error("api: failed", "err", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+
+	cfg, err := platform.LoadConfig(os.Getenv)
+	if err != nil {
+		return err
+	}
+	model, err := llm.CheckModel(cfg.AnthropicModel)
+	if err != nil {
+		return fmt.Errorf("ANTHROPIC_MODEL: %w", err)
+	}
+	cfg.AnthropicModel = model
+	slog.Info("api: config", "config", cfg.String())
+	for _, w := range cfg.Warnings() {
+		slog.Warn("api: " + w)
+	}
+
+	pool, err := platform.NewPool(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+
+	var completer segment.Completer = llm.Mock{}
+	if cfg.MockLLM() {
+		slog.Warn("api: MOCK LLM active. ANTHROPIC_API_KEY is empty (D-01, D-09)")
+	} else {
+		completer = llm.NewAnthropic(cfg.AnthropicAPIKey, cfg.AnthropicModel, "")
+	}
+
+	router := httpapi.NewRouter(httpapi.Deps{
+		Token:   cfg.AppToken,
+		MockLLM: cfg.MockLLM(),
+		Generate: func(ctx context.Context, brief string) (segment.Result, error) {
+			return segment.Generate(ctx, completer, brief)
+		},
+		CountAudience: func(ctx context.Context, f segment.Fragment) (delivery.Counts, error) {
+			return delivery.CountAudience(ctx, pool, f)
+		},
+		Ping: pool.Ping,
+	})
 
 	// No WriteTimeout: the SSE route needs long-lived responses (D-09).
 	srv := &http.Server{
 		Addr:              ":8080",
-		Handler:           httpapi.NewRouter(),
+		Handler:           router,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
+	serveErr := make(chan error, 1)
 	go func() {
 		slog.Info("api: listening", "addr", srv.Addr)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			slog.Error("api: server failed", "err", err)
-			os.Exit(1)
+			serveErr <- err
 		}
 	}()
 
-	<-ctx.Done()
+	select {
+	case err := <-serveErr:
+		return err
+	case <-ctx.Done():
+	}
 	slog.Info("api: shutting down")
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
-		slog.Error("api: shutdown failed", "err", err)
-		os.Exit(1)
+		return err
 	}
 	slog.Info("api: stopped")
+	return nil
 }

@@ -23,12 +23,12 @@ func beginTx(t *testing.T) pgx.Tx {
 	}
 	tx, err := conn.Begin(ctx)
 	if err != nil {
-		conn.Close(ctx)
+		_ = conn.Close(ctx)
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
 		_ = tx.Rollback(ctx)
-		conn.Close(ctx)
+		_ = conn.Close(ctx)
 	})
 	return tx
 }

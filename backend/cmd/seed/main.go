@@ -27,7 +27,7 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("connect: %w", err)
 	}
-	defer conn.Close(ctx)
+	defer func() { _ = conn.Close(ctx) }() // The seed result is already committed or rolled back.
 
 	tx, err := conn.Begin(ctx)
 	if err != nil {
@@ -49,7 +49,7 @@ func run(ctx context.Context) error {
 	}
 
 	now := time.Now().UTC().Truncate(time.Hour)
-	ds := generate(rand.New(rand.NewPCG(42, 1)), now)
+	ds := generate(rand.New(rand.NewPCG(42, 1)), now) //nolint:gosec // Seed data must be deterministic. Not a security use.
 
 	if _, err := tx.CopyFrom(ctx, pgx.Identifier{"users"},
 		[]string{"id", "first_name", "last_name", "email", "phone", "city"},
