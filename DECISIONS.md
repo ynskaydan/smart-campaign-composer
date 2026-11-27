@@ -317,10 +317,11 @@ Data and consent can change between approval and send.
 ### Decision
 - At approval, all delivery rows are created in one transaction.
 - Optimistic locking on the campaign state.
-- **Stale preview.** The approve request carries `expected_count`. The server compares it with the real row count inside the approval transaction. Any difference returns `409` and rolls back. The UI shows the new count and asks for approval again.
+- **Stale preview.** The approve request carries `expected_sms` and `expected_email`. The server compares each with the real row count of that channel inside the approval transaction. Any difference returns `409` and rolls back. The `approvals` row stores both values. The UI shows the new count and asks for approval again.
 - Consent is checked again at send time.
 - "Last 30 days" is calculated at approval in the `Europe/Istanbul` timezone.
 - Content cannot be edited after approval. Only cancel is supported.
+- Every query that changes campaign content uses `WHERE id = $1 AND version = $2 AND status IN ('draft','needs_review')` and sets `version = version + 1`. A stale or late write changes 0 rows.
 - Cancel stops unclaimed rows. In-flight rows complete.
 - Terminal condition: no rows in `pending`, `in_flight` or `retry_scheduled`.
 - The approval record stores who approved and when.
@@ -369,6 +370,10 @@ Queues are at-least-once. A provider timeout is ambiguous: the message may have 
 - On a duplicate, the lowest `user_id` is kept and its `first_name` is used.
 - One opt-out among the duplicate records blocks the send.
 - "Same message" means same campaign + user + channel. Cross-campaign dedupe is out of scope.
+- **Dedupe is per channel.** SMS groups users by `phone_e164`. Email groups users by `email_norm`. Both are generated columns of `users`. The database holds the only normalization.
+- In each group, the opt-out check uses all users of the group. One `opted_out` blocks the send for that recipient.
+- The kept user is the lowest `user_id` among the group users that match the segment and are `opted_in` on that channel. Its `first_name` is used.
+- `deliveries` has `UNIQUE (campaign_id, channel, recipient)`. The database rejects a duplicate recipient.
 
 ### Why
 - No retry on a timeout means a lost message. A lost message is worse than a duplicate.

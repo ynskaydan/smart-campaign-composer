@@ -41,3 +41,4 @@ No `.env` is necessary. Without an API key, the app will use a mock LLM. When th
 
 - `npm audit` reports 5 moderate findings in dev/test dependencies only (`@vue/test-utils` → js-beautify → editorconfig → glob GHSA-3g3m-2fjr-6pw4, minimatch GHSA-g3hv-75wg-m249).
   They are accepted: they are not in the app build, and the npm fix is a downgrade. `make audit` fails only on high or critical.
+- Seed phone numbers use real Turkish mobile prefixes (530–559). Turkey has no reserved fictional range, so a seed number can belong to a real person. This is accepted: no message leaves the system. Only the mock provider receives messages. Seed emails use `@example.com`.

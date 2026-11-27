@@ -8,7 +8,7 @@ Read the related D-xx entry before you change a design. Do not change a decision
 - `docker compose up` — full stack: db, migrate, seed, api, worker, mock provider, frontend. No `.env` needed.
 - `make test` — Go tests (unit + PostgreSQL, `campaign_test` database) and frontend tests (Vitest). Runs inside Docker. Mock LLM. No API key.
 - `make test-api` — real Claude API tests only (schema accepted, `text_delta` stream). Build tag. Needs `ANTHROPIC_API_KEY`. (TODO)
-- `make generate` — run `sqlc generate` (Docker). Fails while `db/queries/` is empty.
+- `make generate` — run `sqlc generate` (Docker).
 - `make migrate` — run app goose migrations through the `migrate` compose service.
 - `make lint` — (TODO) Tools not decided. Ask the owner.
 
@@ -60,8 +60,11 @@ Module rules:
 - `ANTHROPIC_MODEL` must be in the allowlist. Else fail at startup (D-01).
 - SMS limit: 160 runes. Email subject: 80 runes. Check at generation (template) and at approval (longest `first_name`) (D-04).
 - Rule text shown to the user is generated from the rule tree, not by the LLM (D-03).
-- Approval creates all delivery rows in one transaction. `expected_count` mismatch → `409` + rollback (D-06).
+- Approval creates all delivery rows in one transaction. `expected_sms` or `expected_email` mismatch → `409` + rollback (D-06).
 - After approval, content cannot change. Only cancel. The campaign state uses optimistic locking (D-06).
+- Every query that changes campaign content uses `WHERE id = $1 AND version = $2 AND status IN ('draft','needs_review')` and sets `version = version + 1` (D-06).
+- NULL `phone_e164` means no recipient on `sms`. NULL `email_norm` means no recipient on `email`. Fan-out skips these users (D-07).
+- A migration on main never changes. Add a new file.
 - Time calculations for segments use `Europe/Istanbul` (D-06).
 - The mock LLM is visible: UI banner and `/readyz` flag (D-09).
 
