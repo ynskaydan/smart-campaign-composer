@@ -218,7 +218,9 @@ The case says: SMS at most 160 characters, email subject at most 80 characters. 
 - The UI shows the encoding (GSM-7 or UCS-2) and the segment count as a warning.
 - The segment estimate counts GSM-7 extension characters (`€ [ ] { }` and others) as 2.
 - The limit is checked at two points: at generation, on the template; at approval, with the longest `first_name` in the audience.
-- An empty `first_name` uses a fallback value.
+- An empty `first_name` uses a fallback value: `Müşterimiz` (10 runes).
+- **Name budget at generation.** `{{first_name}}` counts as the longest `first_name` of the kept users in the channel audience. The query is the audience function (`delivery.MaxFirstNameRunes`). The budget is never below the fallback length. The prompt tells the model the budget.
+- The segment estimate replaces `{{first_name}}` with a GSM-7 name of the budget length.
 - Grapheme counting is out of scope.
 
 ### Why
@@ -229,12 +231,16 @@ The case says: SMS at most 160 characters, email subject at most 80 characters. 
 ### Consequences
 - A message of 160 runes with Turkish characters is valid, but costs 3 UCS-2 segments. The UI warning shows this.
 - Emoji with ZWJ count as several runes. The limit check is stricter than the visible length.
+- One long name in the audience reduces the budget for the whole campaign. The seed has names of 29 runes.
+- The audience can change between generation and approval. The approval check uses the data at approval.
+- A name with Turkish letters can force UCS-2 at send time. The estimate does not see this.
 
 ### AI contribution
 - AI raised the encoding question (GSM-7 vs. UCS-2) and the question of checking before or after personalization.
 - AI raised GSM-7 extension characters and grapheme counting (F13). The owner decided the estimate rule and put graphemes out of scope.
 - The check with the longest `first_name` in the audience is the owner's idea. AI did not propose it.
 - AI found that D-04 set only the SMS limit, while the case also limits the email subject to 80 characters. The owner added the 80-rune subject limit.
+- AI found that D-04 did not say what `{{first_name}}` counts as at generation. AI listed a fixed estimate and the longest name in the audience. The owner chose the longest name in the audience.
 
 ---
 
@@ -272,6 +278,19 @@ The LLM can change facts (discount value), invent URLs, or use unknown variables
 - **Thinking control.** Requests do not send the `thinking` parameter. They send only `output_config.effort`. Manual extended thinking (`budget_tokens`) is not used.
 - Content call: effort `low`. Segment call: effort `medium` (D-03).
 - An integration test confirms that structured output streams as `text_delta`.
+- **Discount field.** `discount_percent` is an integer 0..100. `0` means no discount. Then the text must contain no percentage.
+- **Discount integrity.** Outside 0..100 or missing: block in both modes. The database has `CHECK (discount_percent BETWEEN 0 AND 100)`. In `needs_review`, an out-of-range LLM value is stored as NULL. NULL blocks in both modes.
+- **Human edit of the discount.** `PUT …/content` takes `discount_percent` (required). The marketer can fix a discount that the LLM invented. Outside 0..100 returns `422 invalid_discount`.
+- **Brief cross-check.** The brief has percentages: `discount_percent` must be one of them. The brief has no percentage: `discount_percent` must be `0`. Block from the LLM, warning from a human.
+- **Percentage detection.** Broad: `% 30`, `30 %`, `yüzde30`, `yuzde 30` and `％30` are found. Only `%30`, `30%` and `yüzde 30` are accepted formats. A found value in another format is `percent_format`.
+- **URL.** Any domain with a letter TLD, a scheme, `www.` or an IPv4 address. A domain must not touch a letter on either side, so `10.000 TL` and `Merhaba.Bugün` are not URLs. Block from the LLM (hallucination risk), warning from a human (a real campaign link on purpose).
+- **Modes.** Facts (missing discount, other percentage, wrong format, brief cross-check) and URLs: block from the LLM, warning from a human. Discount range, variables, length and empty fields block in both modes.
+- **Campaign row.** The content step creates the campaign row. `POST /api/campaigns` validates the client rule again before it saves. Generation, read and approval use only the stored rule.
+- **`content_source`** (`llm` or `human`) records who wrote the content last. Read and approval run the validator in that mode. A `needs_review` campaign with LLM content always shows a blocking issue (`invalid_output` when the stored fields pass, for example after broken JSON).
+- **Status after a save.** Valid LLM content: `draft`. Repair budget used: `needs_review` with the last output. Human edit without a blocking issue: `draft`, else `needs_review`.
+- **Partial JSON parser.** Own small parser in `content`. No dependency. It emits the decoded prefix of each string field. It holds back a split escape, `\uXXXX`, surrogate pair or UTF-8 rune. It is for the UX only. The final output is decoded with `encoding/json`.
+- **SSE events** of `POST /api/campaigns/{id}/content/generate`: `attempt`, `field`, `issues`, then one of `done`, `needs_review`, `refused`, `conflict`, `error`. A stale version or a status that is not editable returns `409` before the stream, with no LLM call.
+- The HTML template of the email body is built in the send step.
 
 ### Why
 - Schema validation does not catch semantic errors.
@@ -312,6 +331,10 @@ Sources: "Thinking troubleshooting" (per-model table, error texts) and "Effort" 
 - **Source correction.** The earlier thinking facts came from the SDK reference bundled with Claude Code. The owner asked for live-doc verification. The live docs confirm them. They also add that `between_tools` is limited to effort `high` or below.
 - AI found that the thinking parameter is model-specific and listed three options. The owner chose "effort only", the effort levels per call and the allowlist (D-01).
 - AI proposed the `text_delta` integration test. The owner accepted it.
+- AI listed options for the campaign row (now or at approval) and the partial parser (library or own). The owner chose the row now with a second rule validation, and the own parser.
+- AI proposed to compute issues on read. The owner found that the two validator modes make this inconsistent and added `content_source`.
+- AI proposed the brief cross-check for a brief with a percentage. The owner extended it: no percentage in the brief means `discount_percent` 0.
+- The `security-reviewer` agent found gaps in percentage and URL detection, and that a human edit could keep an LLM discount that is not in the brief. The owner found the root: the marketer could not edit `discount_percent`. The owner chose the editable field, the range block in both modes, the CHECK, NULL instead of -1, the human warning for the cross-check and the URL block/warning split.
 
 ---
 
@@ -666,6 +689,7 @@ The case brief has no authentication requirement. The out-of-scope list sets "on
 - Compose binds the API port to `127.0.0.1`. The public default token is then not reachable from the network.
 - At startup the api logs a warning when `ANTHROPIC_API_KEY` is set and `APP_TOKEN` is `dev-token`.
 - `POST /api/segments/generate` has a 60 s timeout for the whole request, including repair calls. A timeout returns `504 llm_timeout`.
+- `POST /api/campaigns/{id}/content/generate` has a 90 s timeout for the whole request, including repair calls (3 streamed calls). A timeout sends the SSE event `error` with code `llm_timeout`.
 
 ### Why
 - The paid route must not be open from the first commit.
@@ -713,3 +737,7 @@ Auth: one user with a simple token (D-12). Cost limit per token.
 | v2.9.0 age. | Released 2026-11-10. v2.15.0 was released 2026-11-24. | proxy.golang.org `.info` |
 | `golangci-lint` v2.15.0 age. | Released 2026-10-16. It is the latest v2 release (42 days old on 2026-11-27). | proxy.golang.org `.info` |
 | `govulncheck` on the new dependencies. | `GO-2026-6975` in `go.opentelemetry.io/otel@v1.33.0` (via the SDK). Fixed in v1.47.0 (released 2026-10-02). The code does not call it. `make vuln` exits 0, so CI passes. No bump. | `make vuln`, exit code checked, 2026-11-27 |
+| SDK v2.9.0 has a streaming Messages call. | **True.** `Messages.NewStreaming` returns `*ssestream.Stream[MessageStreamEventUnion]`. An SSE `error` event ends the stream with an error. | SDK source v2.9.0, `message.go`, `packages/ssestream/ssestream.go` |
+| The stream gives the stop reason and the refusal explanation. | **True.** `message_delta` has `delta.stop_reason` and `delta.stop_details.explanation` (`MessageStreamEventUnionDelta`). | SDK source v2.9.0, `message.go` |
+| The SDK has a partial JSON parser that the app can use. | **No.** Nothing exported for text deltas. | SDK source v2.9.0 |
+| Content schema accepted and structured output streams as `text_delta`. | **Not verified yet.** `TestAPIContentStreamsTextDelta` exists. It needs an owner run of `make test-api`. | `internal/llm/anthropic_api_test.go` |

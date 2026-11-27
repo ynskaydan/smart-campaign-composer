@@ -42,7 +42,7 @@ audit:
 	$(COMPOSE) --profile test run --rm --build test-frontend npm audit --audit-level=high
 
 # Real Claude API tests (build tag apitest). Needs ANTHROPIC_API_KEY in your shell. Spends tokens.
-# The text_delta stream test is TODO (content step).
+# Segment schema test and content text_delta stream test (D-03, D-05).
 test-api:
 	@test -n "$$ANTHROPIC_API_KEY" || { echo "ANTHROPIC_API_KEY is not set" >&2; exit 1; }
 	$(COMPOSE) --profile test run --rm --build --no-deps -e ANTHROPIC_API_KEY test-go go test -tags apitest -count=1 -v -run API ./internal/llm/...
