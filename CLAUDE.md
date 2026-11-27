@@ -49,7 +49,7 @@ Module rules:
 - Every status update of a claimed row uses `WHERE id = $1 AND lease_version = $2`. 0 rows changed = lease lost: log, drop, change nothing (D-02).
 - Prometheus counters change only when the fenced update changes 1 row. Dashboard counts come from `GROUP BY status` (D-02).
 - Idempotency key `c{campaign_id}:u{user_id}:{channel}` never changes between retries. The same key goes to the provider (D-07).
-- Fan-out dedupe: phone in E.164, email lowercase + trimmed. Lowest `user_id` wins, with its `first_name`. One opt-out among duplicates blocks the send (D-07).
+- Fan-out dedupe is per channel: `phone_e164` for SMS, `email_norm` for email. Kept user: lowest `user_id` among group users that match the segment and are `opted_in` on that channel. Its `first_name` is used. One opt-out in the group blocks the send (D-07).
 - Retries count toward the 95/s token bucket, burst 1. One dispatcher per channel (advisory lock) (D-08).
 - `deadline_at` is set once: `COALESCE(deadline_at, now() + interval '15 minutes')`. A 429 does not start it (D-08).
 - If the next backoff ends after `deadline_at`, schedule one final attempt at the deadline (D-08).
