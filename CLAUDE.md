@@ -7,10 +7,10 @@ Read the related D-xx entry before you change a design. Do not change a decision
 
 - `docker compose up` — full stack: db, migrate, seed, api, worker, mock provider, frontend. No `.env` needed.
 - `make test` — Go tests (unit + PostgreSQL, `campaign_test` database) and frontend tests (Vitest). Runs inside Docker. Mock LLM. No API key.
-- `make test-api` — real Claude API tests only. Build tag `apitest`. Needs `ANTHROPIC_API_KEY` in your shell. Spends tokens. Today: schema accepted. The `text_delta` stream test is TODO.
+- `make test-api` — real Claude API tests only. Build tag `apitest`. Needs `ANTHROPIC_API_KEY` in your shell. Spends tokens. The schema check has not run yet (billing). The `text_delta` stream test is TODO.
 - `make generate` — run `sqlc generate` (Docker).
 - `make migrate` — run app goose migrations through the `migrate` compose service.
-- `make lint` — `golangci-lint` for Go (staticcheck, errcheck, unused, ineffassign, gosec; config `backend/.golangci.yml`) and `vue-tsc` for the frontend. CI runs it. A `//nolint` needs a reason.
+- `make lint` — `golangci-lint` (config `backend/.golangci.yml`) and `vue-tsc`. CI runs it. A `//nolint` needs a reason.
 
 ## Folder map (D-11)
 
@@ -21,12 +21,10 @@ Read the related D-xx entry before you change a design. Do not change a decision
 - `internal/campaign` — campaign state, approval transaction.
 - `internal/delivery` — audience function, `CreateRows`, claim, workers, reaper, limiter, retry, `Stats()`.
 - `internal/llm` — concrete Anthropic and mock types. The only package that imports the SDK.
-- `internal/provider` — HTTP client to the provider.
-- `internal/mockprovider` — mock provider. Own database. Migrations in `migrations/`, `go:embed`, applied at startup.
+- `internal/provider` — HTTP client to the provider. `internal/mockprovider` — mock provider. Own database. Migrations in `migrations/`, `go:embed`, applied at startup.
 - `internal/httpapi` — all HTTP handlers and the SSE broadcaster.
 - `internal/metrics` — Prometheus. `internal/platform` — config, pgx pool, logger, advisory lock, `WithTx`.
-- `internal/store` — sqlc output. Generated.
-- `db/queries/` — sqlc input. `db/migrations/` — app goose files. `db/sqlc.yaml`.
+- `internal/store` — sqlc output (generated). `db/queries/` — sqlc input. `db/migrations/` — app goose files. `db/sqlc.yaml`.
 - `<package>/testdata/` — test data in the package that uses it. `tests/integration/` — PostgreSQL tests.
 
 Module rules:
@@ -37,7 +35,8 @@ Module rules:
 - HTTP handlers only in `httpapi`.
 - Transactions: `platform.WithTx`. Packages take `pgx.Tx`. No unit-of-work layer.
 - Approval: `campaign` opens the transaction. `delivery.CreateRows(ctx, tx, ...)` writes rows and returns counts per channel.
-- Preview count and fan-out use the same audience function in `delivery`. Do not write a second audience query.
+- Preview count and fan-out use the same audience function in `delivery`. Do not write a second audience query. Preview counts can run in one `REPEATABLE READ` transaction (one snapshot).
+- Only `segment.Compile` creates a `segment.Fragment`. A `Fragment{` literal elsewhere can carry a value in SQL text. `delivery.AllUsers` breaks this today. Replace it when you write the fan-out (D-11).
 - Static queries: sqlc. Dynamic SQL (segment WHERE fragment, fan-out): `segment` + the audience function only.
 
 ## Invariants
@@ -45,19 +44,14 @@ Module rules:
 - LLM output never becomes SQL. Rule JSON → validator → segment compiler with placeholder counter (D-03).
 - An empty rule is blocked. One channel with 0 rows: warning, channel dropped. All channels with 0 rows: block (D-03).
 - The backend adds the consent filter. The LLM does not control consent. Consent is checked again at send time (D-03, D-06).
-- `lease_version` increments on every ownership change: claim, reaper release, shutdown release (D-02).
-- Every status update of a claimed row uses `WHERE id = $1 AND lease_version = $2`. 0 rows changed = lease lost: log, drop, change nothing (D-02).
+- `lease_version` increments on every ownership change: claim, reaper release, shutdown release. Every status update of a claimed row uses `WHERE id = $1 AND lease_version = $2`. 0 rows changed = lease lost: log, drop, change nothing (D-02).
 - Prometheus counters change only when the fenced update changes 1 row. Dashboard counts come from `GROUP BY status` (D-02).
 - Idempotency key `c{campaign_id}:u{user_id}:{channel}` never changes between retries. The same key goes to the provider (D-07).
 - Fan-out dedupe is per channel: `phone_e164` for SMS, `email_norm` for email. Kept user: lowest `user_id` among group users that match the segment and are `opted_in` on that channel. Its `first_name` is used. One opt-out in the group blocks the send (D-07).
 - Retries count toward the 95/s token bucket, burst 1. One dispatcher per channel (advisory lock) (D-08).
-- `deadline_at` is set once: `COALESCE(deadline_at, now() + interval '15 minutes')`. A 429 does not start it (D-08).
-- If the next backoff ends after `deadline_at`, schedule one final attempt at the deadline (D-08).
+- `deadline_at` is set once: `COALESCE(deadline_at, now() + interval '15 minutes')`. A 429 does not start it. If the next backoff ends after it, schedule one final attempt at the deadline (D-08).
 - A 429 pauses the whole channel until `Retry-After` (seconds or HTTP date, max 5 min). Other 4xx: permanent failure, except the idempotent replay `200` (D-08).
-- Check `stop_reason` before parsing LLM output. Only `end_turn` is parsed (D-03, D-05).
-- API errors (429, 529) do not use a repair attempt. Max 2 repair attempts, then `needs_review` (D-05).
-- The Anthropic client uses only what the app passes. It ignores SDK environment variables (`WithoutEnvironmentDefaults`, fixed base URL) (D-01).
-- Requests send `output_config.effort` only. Never send `thinking`. No forced `tool_choice` (D-03, D-05).
+- Check `stop_reason` before parsing LLM output. Only `end_turn` is parsed. API errors (429, 529) do not use a repair attempt. Max 2 repair attempts, then `needs_review` (D-03, D-05).
 - `ANTHROPIC_MODEL` must be in the allowlist. Else fail at startup (D-01).
 - SMS limit: 160 runes. Email subject: 80 runes. Check at generation (template) and at approval (longest `first_name`) (D-04).
 - Rule text shown to the user is generated from the rule tree, not by the LLM (D-03).
@@ -69,7 +63,6 @@ Module rules:
 - Time calculations for segments use `Europe/Istanbul` (D-06).
 - The mock LLM is visible: UI banner and `/readyz` flag (D-09).
 - `/api/*` needs `Authorization: Bearer $APP_TOKEN`. An empty token rejects every request. `/healthz` and `/readyz` are open. Compose binds the API to `127.0.0.1`. The api logs a warning when a real key is set and the token is `dev-token` (D-12).
-- `POST /api/segments/generate` has a 60 s timeout. Timeout: `504` (D-12).
 - The preview API returns warning codes only (`channel_empty`, `all_empty`, `over_half`). The frontend owns the text.
 
 ## Forbidden patterns
@@ -88,13 +81,11 @@ Module rules:
 - `.env` — do not read, print or edit. Use `.env.example`.
 - `ai-sessions/` — do not edit. Raw exports.
 - `docs/case.md` — read only.
-- `internal/store/` (sqlc output) — do not edit by hand.
 
 ## Testing rules
 
 - A test fails: find the cause first. Do not change the test to make it pass. State the cause. Then fix the code or the test, and say which one and why.
-- Tests run without an API key. Unit tests use a fake of the consumer's interface. The app uses the mock in `llm`.
-- Real Claude API tests run only with `make test-api`, behind a build tag. `make test` never calls the API.
+- Tests run without an API key. Unit tests use a fake of the consumer's interface. The app uses the mock in `llm`. Real Claude API tests run only with `make test-api`, behind a build tag.
 - Mock provider failure injection is seeded. Tests set the seed. No unseeded randomness.
 - Segment compiler, fact check (`%30`, `30%`, `yüzde 30`), SMS and subject length use table-driven tests.
 - The audience function (preview count + fan-out `INSERT ... SELECT`) has its own PostgreSQL tests in `tests/integration/`.
@@ -106,11 +97,6 @@ Known traps:
 - A human edit with a different percentage is a warning. LLM output with a different percentage is a block.
 - A lost-lease test must prove no counter and no status change.
 - SSE through the Vite dev proxy can buffer. Test the live dashboard through the proxy.
-
-## Notes for the campaign step
-
-- Only `segment.Compile` creates a `segment.Fragment`. A `Fragment{` literal elsewhere can carry a value in SQL text. `delivery.AllUsers` breaks this rule today. Replace it when you write the fan-out (D-11).
-- The preview counts can run in one `REPEATABLE READ` transaction. Then the matched and consented counts come from one snapshot (D-03).
 
 ## Dependencies
 
