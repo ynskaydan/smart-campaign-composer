@@ -128,24 +128,38 @@ var (
 	// signRe finds a percent sign. wordRe finds "yüzde" or "yuzde".
 	signRe  = regexp.MustCompile(`%`)
 	wordRe  = regexp.MustCompile(`(?i)y[üu]zde`)
-	afterRe = regexp.MustCompile(`^(\s*)(\d+(?:[.,]\d+)?)`)
-	// beforeRe: the number right before a sign. Leftmost-first gives the whole number ("130", not "30").
-	beforeRe = regexp.MustCompile(`(\d+(?:[.,]\d+)?)(\s*)$`)
+	// A number, or a range of numbers ("30-50", "30 – 50"). Every number of a range counts (D-05).
+	afterRe = regexp.MustCompile(`^(\s*)(\d+(?:[.,]\d+)?(?:\s?[-–—]\s?\d+(?:[.,]\d+)?)*)`)
+	// beforeRe: the number or range right before a sign. Leftmost-first gives the whole number ("130", not "30").
+	beforeRe = regexp.MustCompile(`(\d+(?:[.,]\d+)?(?:\s?[-–—]\s?\d+(?:[.,]\d+)?)*)(\s*)$`)
+	numRe    = regexp.MustCompile(`\d+(?:[.,]\d+)?`)
+	// zeroWidth: characters that hide a number from the checks. They are removed in the normalized copy.
+	zeroWidth = strings.NewReplacer("\u200b", "", "\u200c", "", "\u200d", "", "\u2060", "", "\ufeff", "", "\u00ad", "")
 
 	// urlRe: a scheme, "www.", a domain, or an IPv4 address.
 	// Domain labels can hold any letter ("mağaza.com"). The TLD is ASCII letters.
-	// A domain must not touch a letter or a digit on either side, so "Merhaba.Bugün" and "10.000 TL" are not URLs.
+	// A domain must not touch a letter or a digit on either side, so "Merhaba.Bugün" and "10.000 TL"
+	// are not URLs. An IP must not have a letter or a digit before it, or a digit or a dot after it.
+	// A dot or a dash before a domain or an IP is allowed ("...ornek.com", "-ornek.com").
 	urlRe = regexp.MustCompile(`(?i)(?:https?://|www\.)` +
-		`|(?:^|[^\p{L}\p{N}.-])(?:[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?\.)+[a-z]{2,63}(?:[^\p{L}\p{N}-]|$)` +
-		`|(?:^|[^\p{N}.])(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:[^\p{N}.]|$)`)
+		`|(?:^|[^\p{L}\p{N}])(?:[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?\.)+[a-z]{2,63}(?:[^\p{L}\p{N}-]|$)` +
+		`|(?:^|[^\p{L}\p{N}])(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:[^\p{N}.]|$)`)
 	varRe = regexp.MustCompile(`\{\{[^{}]*\}\}`)
 )
 
-// percent is one percentage found in a text.
+// percent is one percentage found in a text. A range gives one percent per number.
 type percent struct {
 	pos      int    // byte offset in the normalized text
 	value    string // as written, for example "30" or "30,5"
 	accepted bool   // one of the three D-05 formats: %30, 30%, yüzde 30
+}
+
+// addRange adds one percent for each number of a number or range.
+func addRange(out []percent, pos int, nums string, accepted bool) []percent {
+	for _, n := range numRe.FindAllString(nums, -1) {
+		out = append(out, percent{pos: pos, value: n, accepted: accepted})
+	}
+	return out
 }
 
 // findPercents finds every percentage in a normalized text. Detection is broad:
@@ -159,28 +173,28 @@ func findPercents(s string) []percent {
 		before := beforeRe.FindStringSubmatch(s[:loc[0]])
 		switch {
 		case after != nil && after[1] == "":
-			out = append(out, percent{pos: loc[0], value: after[2], accepted: true})
+			out = addRange(out, loc[0], after[2], true)
 		case before != nil && before[2] == "":
-			out = append(out, percent{pos: loc[0], value: before[1], accepted: true})
+			out = addRange(out, loc[0], before[1], true)
 		case after != nil:
-			out = append(out, percent{pos: loc[0], value: after[2]})
+			out = addRange(out, loc[0], after[2], false)
 		case before != nil:
-			out = append(out, percent{pos: loc[0], value: before[1]})
+			out = addRange(out, loc[0], before[1], false)
 		}
 	}
 	for _, loc := range wordRe.FindAllStringIndex(s, -1) {
 		if m := afterRe.FindStringSubmatch(s[loc[1]:]); m != nil {
 			word := strings.ToLower(s[loc[0]:loc[1]])
-			out = append(out, percent{pos: loc[0], value: m[2], accepted: word == "yüzde" && m[1] == " "})
+			out = addRange(out, loc[0], m[2], word == "yüzde" && m[1] == " ")
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].pos < out[j].pos })
+	sort.SliceStable(out, func(i, j int) bool { return out[i].pos < out[j].pos })
 	return out
 }
 
-// normalize returns the NFKC copy that the fact and URL checks read. The stored text does not change.
-// Arabic ٪ and Arabic-Indic digits are not mapped. This is a known limitation.
-func normalize(s string) string { return norm.NFKC.String(s) }
+// normalize returns the copy that the fact and URL checks read: NFKC, then zero-width characters removed.
+// The stored text does not change. Arabic ٪ and Arabic-Indic digits are not mapped (known limitation).
+func normalize(s string) string { return zeroWidth.Replace(norm.NFKC.String(s)) }
 
 // BriefPercents returns the whole-number percentages of a brief in text order.
 // The validator and the mock LLM use it, so both read the same formats.

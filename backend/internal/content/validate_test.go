@@ -83,6 +83,17 @@ func TestValidateDiscountFormats(t *testing.T) {
 		{"small percent sign other", "Bugün %30, ek ﹪40 indirim", false, CodeOtherPercentage},
 		{"decomposed yüzde other", "Bugün %30, ek yu\u0308zde 40 indirim", false, CodeOtherPercentage},
 		{"decomposed yüzde accepted", "Bugün yu\u0308zde 30 indirim", true, ""},
+		// Ranges: every number counts. "%30-50" invents 50 when the brief says %30 (D-05).
+		{"prefix range", "Bugün %30-50 arası indirim", false, CodeOtherPercentage},
+		{"prefix range en dash", "Bugün %30–50 arası indirim", false, CodeOtherPercentage},
+		{"prefix range spaced", "Bugün %30 - 50 arası indirim", false, CodeOtherPercentage},
+		{"suffix range", "Bugün 30-40% indirim", false, CodeOtherPercentage},
+		{"word range", "Bugün yüzde 30-40 indirim", false, CodeOtherPercentage},
+		{"range of same value", "Bugün %30-30 indirim", true, ""},
+		{"dash without sign is not a range", "Bugün %30 indirim, 2-3 gün içinde", true, ""},
+		// Zero-width characters are removed in the normalized copy.
+		{"zero width space after sign", "Bugün %30, ek %\u200b40 indirim", false, CodeOtherPercentage},
+		{"word joiner in number", "Bugün %30, ek %4\u206040 indirim", false, CodeOtherPercentage},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -241,7 +252,9 @@ func TestValidateSourceMode(t *testing.T) {
 func TestValidateURL(t *testing.T) {
 	urls := []string{"https://ornek.com/x", "http://a.b", "www.ornek.com", "ornek.com.tr", "kampanya.shop ile",
 		"HTTPS://X.IO", "kampanya.de", "ornek.ai", "shop.dev", "site.eu", "info@ornek.com", "10.0.0.1/kupon", "192.168.1.20",
-		"mağaza.com", "çiçeksepeti.com", "indirimşöleni.com.tr", "ornek．com"}
+		"mağaza.com", "çiçeksepeti.com", "indirimşöleni.com.tr", "ornek．com",
+		// A dot or a dash before the domain or the IP is allowed (only a letter or a digit blocks the match).
+		"Detaylar…ornek.com", "Detaylar...ornek.com", "…192.168.1.20", "﹣ornek.com", "-ornek.com", "orn\u200bek.com"}
 	for _, s := range urls {
 		c := valid()
 		c.EmailBody += " " + s
@@ -401,6 +414,7 @@ func TestBriefPercents(t *testing.T) {
 		{"önce yüzde 15, sonra %20", []int{15, 20}},
 		{"indirim yok", nil},
 		{"%30,5 indirim", nil},
+		{"%20-30 arası indirim", []int{20, 30}},
 	}
 	for _, tc := range cases {
 		got := BriefPercents(tc.brief)
