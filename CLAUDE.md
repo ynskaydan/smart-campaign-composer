@@ -16,8 +16,8 @@ Read the related D-xx entry before you change a design. Do not change a decision
 
 - `backend/` — one Go module. `frontend/` — Vue 3 + Vite + TS + Pinia.
 - `cmd/{api,worker,mockprovider,seed}` — entry points. No `cmd/migrate`.
-- `internal/segment` — rule schema, validator, WHERE fragment + args, rule text from tree. Pure.
-- `internal/content` — `Generator` interface, repair loop, fact and length checks. Pure.
+- `internal/segment` — rule schema, validator, WHERE fragment + args, rule text from tree, `Completer` interface. `segment` owns its repair loop. Pure.
+- `internal/content` — `Streamer` interface, repair loop, fact and length checks. Pure.
 - `internal/campaign` — campaign state, approval transaction.
 - `internal/delivery` — audience function, `CreateRows`, claim, workers, reaper, limiter, retry, `Stats()`.
 - `internal/llm` — concrete Anthropic and mock types. The only package that imports the SDK.

@@ -20,6 +20,13 @@ docker compose up --build
 
 No `.env` is necessary. Without an API key, the app will use a mock LLM. When the LLM features exist, copy `.env.example` to `.env` and set `ANTHROPIC_API_KEY` to use the real Claude API.
 
+## Seed data
+
+- The seed runs on every `docker compose up`. If the `users` table has rows, it does nothing.
+- Data stays on the `db-data` volume. `make down` keeps it.
+- Seed events are relative to the seed time. On an old volume the data ages. The 25–35 day gap moves with it (D-06).
+- To seed again: `docker compose down -v`, then `docker compose up`.
+
 ## Commands
 
 | Command | What it does |
@@ -36,7 +43,7 @@ No `.env` is necessary. Without an API key, the app will use a mock LLM. When th
 ## Docs
 
 - `docs/case.md`: case brief (Turkish).
-- `DECISIONS.md`: design decisions D-01 … D-11.
+- `DECISIONS.md`: design decisions D-01 … D-12.
 - `CLAUDE.md`: rules for AI-assisted work in this repo.
 
 ## Known limitations
@@ -45,4 +52,6 @@ No `.env` is necessary. Without an API key, the app will use a mock LLM. When th
   They are accepted: they are not in the app build, and the npm fix is a downgrade. `make audit` fails only on high or critical.
 - Seed phone numbers use real Turkish mobile prefixes (530–559). Turkey has no reserved fictional range, so a seed number can belong to a real person. This is accepted: no message leaves the system. Only the mock provider receives messages. Seed emails use `@example.com`.
 - Percentage and URL detection in content is heuristic. A human edit gets warnings, not blocks, for these checks (D-05).
+- Content checks only percentages as facts. Amounts in TL, deadlines and product names are not checked (D-05).
+- A segment with a window other than 30 days (for example 60) can give a rare false `409` at approval (D-06).
 - Email dedupe lowercases ASCII only (`COLLATE "C"`, D-07). Emails that differ only in non-ASCII case, for example `Ç@x.com` and `ç@x.com`, are not duplicates. The seed uses ASCII emails, so it does not hit this case.

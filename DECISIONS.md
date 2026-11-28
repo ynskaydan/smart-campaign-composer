@@ -34,7 +34,7 @@ The worker, rate limiter and live dashboard need concurrency and streaming.
 - `ANTHROPIC_MODEL` is checked against an allowlist: `claude-sonnet-5-5`, `claude-opus-5-5`. Any other value fails at startup.
 - Frontend: Vue 3 + Vite + TypeScript + Pinia. Tests: Vitest.
 - npm dependencies are resolved with a 14-day cooldown (`npm install --before=<date>`). `package-lock.json` pins them.
-- Live updates: SSE.
+- Live updates: SSE. The frontend reads it with `fetch` and a stream reader, not `EventSource` (planned, frontend step).
 
 ### Why
 - The worker and rate limiter model fits goroutines.
@@ -52,9 +52,10 @@ The worker, rate limiter and live dashboard need concurrency and streaming.
 - Verified in SDK source v2.9.0 and v2.15.0 (`message.go`): `OutputConfigParam` has `Format JSONOutputFormatParam` and `Effort OutputConfigEffort`. `JSONOutputFormatParam` has `Schema map[string]any`. Streamed text arrives as `TextDelta{Text}`.
 - The model is configurable, but some request parameters are not valid on every model. Requests send only parameters valid on both allowlisted models (D-05).
 - A new model needs an allowlist change and a test run.
-- **SDK version.** v2.9.0 was released on 2026-11-10. It is the newest v2 release that is at least 14 days old, the same cooldown as npm (D-01). Every v2 release from v2.0.0 to v2.15.0 and v1.84.0 have the types that we use. `OutputConfigParam` is identical in v2.9.0 and v2.15.0. The v2.10.0 to v2.15.0 changelogs list no Messages API change. Move to a newer release only with the owner.
+- **SDK version.** v2.9.0 was released on 2026-11-10. It is the newest v2 release that is at least 14 days old, the same cooldown as npm. Every v2 release from v2.0.0 to v2.15.0 and v1.84.0 have the types that we use. `OutputConfigParam` is identical in v2.9.0 and v2.15.0. The v2.10.0 to v2.15.0 changelogs list no Messages API change. Move to a newer release only with the owner.
 - **Client uses only what the app passes.** `anthropic.NewClient` reads `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_PROFILE` and `ANTHROPIC_BASE_URL` by default. A stray `ANTHROPIC_BASE_URL` would send the key to another host. `llm.NewAnthropic` passes `WithoutEnvironmentDefaults`, the key and a fixed base URL. A test sets the variables and checks that they have no effect.
 - v2.9.0 sends the API key as `Authorization: Bearer`, not `x-api-key`. The live API accepted it (see Verification log).
+- `EventSource` cannot send an `Authorization` header (D-12). It cannot send a POST body (the content generate route, D-05). The frontend reads SSE with `fetch`, reconnects by hand and gets a full snapshot (D-09). Planned, frontend step.
 
 ### AI contribution
 - AI listed "Go or PHP" and the live transport (polling, SSE, WebSocket) as open questions. The owner selected the stack.
@@ -65,6 +66,7 @@ The worker, rate limiter and live dashboard need concurrency and streaming.
 - AI listed the options for the SDK version and checked the types in the module zips. The owner chose v2.9.0 (14-day cooldown).
 - The owner asked whether `NewClient` reads environment variables. It does. AI changed the client to ignore them and added tests.
 - **Later change (D-11).** AI found that a single `LLMClient` interface conflicts with the rule "the consumer defines the interface". The owner replaced it with concrete types in `llm` and one interface per consumer.
+- External review (claude.ai chat, findings B1–B8, N1–N5) found that `EventSource` cannot send `Authorization` or a POST body, and found the self-reference in the SDK version note. The owner decided the changes.
 
 ---
 
@@ -180,7 +182,8 @@ Call mechanism:
 - The 50% warning does not catch every semantic error (for example, an inverted condition at 20%). The human check of the generated rule text and the count is the main guard.
 - Verified: structured outputs and strict tool use share one JSON Schema subset. `minLength`, `maxLength`, `minimum`, `maximum`, `oneOf` and recursive schemas are not supported and return a 400. The backend checks `days` bounds and enum membership.
 - The output is a discriminated union: `kind: "rule"` or `kind: "unsupported"`, using `anyOf`.
-- Verified: `anyOf` is not allowed in the same schema object as `type` or `properties`. The `anyOf` must be in its own schema object, for example the value of a `result` property. A root-level `anyOf` is not verified in the docs. An integration test confirms that the API accepts the schema. (Accepted by the owner.)
+- Verified: `anyOf` is not allowed in the same schema object as `type` or `properties`. The `anyOf` must be in its own schema object, for example the value of a `result` property. A root-level `anyOf` is not verified in the docs.
+- Not verified: the live API accepts our segment schema. The integration test exists, but it has not run against the live API (see Verification log).
 - Verified: the output can fail to match the schema when `stop_reason` is `refusal` or `max_tokens`.
 - **`stop_reason` check before parsing.** Any value other than `end_turn` means no parse. `refusal`: the UI shows the reason. `max_tokens`: an error that does not use a repair attempt.
 
@@ -196,6 +199,7 @@ Call mechanism:
 - **Missed in review, found in verification.** AI did not see during the review that current models reject a forced `tool_choice` (400). AI listed M1, M2 and M3. The owner chose M3.
 - The owner chose effort `medium` for the segment call.
 - AI proposed the `kind` discriminator and the `stop_reason` check. The owner accepted both, chose `anyOf`, and defined the handling of `refusal` and `max_tokens`.
+- External review (claude.ai chat, findings B1–B8, N1–N5) found that the claim "an integration test confirms the schema" was not true. The owner changed it to "not verified".
 
 ---
 
@@ -222,6 +226,9 @@ The case says: SMS at most 160 characters, email subject at most 80 characters. 
 - **Name budget at generation.** `{{first_name}}` counts as the longest `first_name` of the kept users in the channel audience. The query is the audience function (`delivery.MaxFirstNameRunes`). The budget is never below the fallback length. The prompt tells the model the budget.
 - The segment estimate replaces `{{first_name}}` with a GSM-7 name of the budget length.
 - Grapheme counting is out of scope.
+- The UCS-2 estimate counts UTF-16 code units. A non-BMP emoji counts 2 (`content.EstimateSMS`, table test).
+- Planned (approval step): the approval check uses max(longest `first_name`, fallback length), not only the longest `first_name`.
+- Planned (approval step): the segment estimate counts the fallback. `Müşterimiz` contains `ş`, so it forces UCS-2.
 
 ### Why
 - The case says 160 characters. The system obeys that rule as written.
@@ -234,6 +241,7 @@ The case says: SMS at most 160 characters, email subject at most 80 characters. 
 - One long name in the audience reduces the budget for the whole campaign. The seed has names of 29 runes.
 - The audience can change between generation and approval. The approval check uses the data at approval.
 - A name with Turkish letters can force UCS-2 at send time. The estimate does not see this.
+- 3GPP TS 23.038 has a Turkish national language shift table. It can send some Turkish letters in GSM-7. Out of scope.
 
 ### AI contribution
 - AI raised the encoding question (GSM-7 vs. UCS-2) and the question of checking before or after personalization.
@@ -241,6 +249,7 @@ The case says: SMS at most 160 characters, email subject at most 80 characters. 
 - The check with the longest `first_name` in the audience is the owner's idea. AI did not propose it.
 - AI found that D-04 set only the SMS limit, while the case also limits the email subject to 80 characters. The owner added the 80-rune subject limit.
 - AI found that D-04 did not say what `{{first_name}}` counts as at generation. AI listed a fixed estimate and the longest name in the audience. The owner chose the longest name in the audience.
+- External review (claude.ai chat, findings B1–B8, N1–N5) found that the fallback `Müşterimiz` forces UCS-2 and that the approval check and the estimate did not count it. It also raised the UTF-16 count and the 3GPP shift table. The owner decided the changes.
 
 ---
 
@@ -313,6 +322,7 @@ The LLM can change facts (discount value), invent URLs, or use unknown variables
 - Thinking stays on (adaptive) on both models. Effort controls its depth. The measured latency per model goes into README.
 - With thinking on, the stream can contain `thinking` blocks before the text block. The partial parser reads only the text block.
 - `refusal` or `max_tokens` can produce output that does not match the schema. The backend checks `stop_reason` first, with the same rules as D-03.
+- **`content_source` trade-off.** `content_source` is per campaign, not per field. `PUT …/content` sends all fields. A save makes the marketer the owner of all fields. Then the fact and URL blocks become warnings. Variables, length, discount range and empty fields still block in human mode. Warnings stay visible. The approval screen lists all warnings (planned, frontend step).
 
 **Thinking facts, verified in the live docs:**
 
@@ -340,6 +350,7 @@ Sources: "Thinking troubleshooting" (per-model table, error texts) and "Effort" 
 - The `security-reviewer` agent found gaps in percentage and URL detection, and that a human edit could keep an LLM discount that is not in the brief. The owner found the root: the marketer could not edit `discount_percent`. The owner chose the editable field, the range block in both modes, the CHECK, NULL instead of -1, the human warning for the cross-check and the URL block/warning split.
 - Review round 2 found a sign-number bug, fullwidth forms and domains with Turkish letters. The owner chose one NFKC step instead of more regex, letters in domain labels, and the same brief reader for the mock. The owner approved `golang.org/x/text` as a direct dependency.
 - Review round 3 found a regression of the NFKC step (`…ornek.com`), ranges (`%30-50`) and zero-width characters. The owner chose to fix all three and closed the detection work.
+- External review (claude.ai chat, findings B1–B8, N1–N5) found the `content_source` trade-off: one source per campaign, not per field. The owner decided to document it.
 
 ---
 
@@ -371,7 +382,9 @@ Data and consent can change between approval and send.
 ### Why
 - What the marketer approved is what gets sent.
 - The marketer approves the real count.
-- Exact match is the simplest and strictest rule. Seed data is static, so a false `409` is unlikely.
+- Exact match is the simplest and strictest rule.
+- Seed events are relative to `now()` at seed time. No event is 25–35 days old. During a review session, the 30-day boundary does not move across an event. A rare false `409` is a safe failure: the UI shows the new count and asks again.
+- Windows other than 30 days (for example 60) do not have this gap. They are not protected.
 - A user who opts out after approval is still protected.
 - Optimistic locking stops a second dispatch on a double click.
 
@@ -385,6 +398,7 @@ Data and consent can change between approval and send.
 - AI listed "a user opts out during the send" as a risk. AI did not propose a mitigation. The owner specified the re-check at send time.
 - The owner chose optimistic locking, the timezone, the no-edit rule and the `expected_count` + 409 mechanism. AI proposed the cancel semantics; the owner accepted them.
 - AI found that a percentage rule fails for small counts. The owner removed the 10% rule and chose an exact match.
+- External review (claude.ai chat, findings B1–B8, N1–N5) found that "seed data is static" was not a correct reason. The owner replaced it with the relative-date seed and the 25–35 day gap.
 
 ---
 
@@ -521,6 +535,7 @@ The case requires `/metrics`, `/health` and a live delivery dashboard. Setup is 
 - Index on `deliveries (campaign_id, status)` for the dashboard `GROUP BY status`.
 - `/healthz` (liveness) and `/readyz` (database check, and a flag when the mock LLM is active).
 - SSE for the dashboard: no write timeout on the SSE route, heartbeat comments, a full snapshot on reconnect.
+- The frontend reads SSE with `fetch`, not `EventSource`. It reconnects by hand and gets a full snapshot (planned, frontend step).
 - One aggregation per tick, sent to all SSE clients.
 - No `campaign_id` label in Prometheus. Per-campaign data goes through SSE.
 - The mock LLM shows a visible "MOCK LLM" banner.
@@ -551,6 +566,7 @@ The case requires `/metrics`, `/health` and a live delivery dashboard. Setup is 
 - AI gave F4 and F5 as "or" options. The owner removed the choices and set the drain time and the migrate service.
 - AI found the conflict between the 10 s drain and Docker's 10 s default grace period. The owner set `stop_grace_period: 15s`.
 - AI proposed the dashboard index. The owner accepted it and clarified the `/metrics` wording.
+- External review (claude.ai chat, findings B1–B8, N1–N5) found that `EventSource` cannot send `Authorization` or a POST body. The owner chose `fetch` with a manual reconnect.
 
 ---
 
@@ -620,7 +636,7 @@ frontend/                Vue 3 + Vite + TypeScript + Pinia
 
 Module rules:
 - `segment` and `content` are pure. They do not import the database, HTTP or the Anthropic SDK directly. They do I/O only through interfaces that they define.
-- `content` defines a `Generator` interface and owns the repair loop (D-05). `segment` defines its own interface in the same way.
+- `content` defines `content.Streamer` and owns its repair loop (D-05). `segment` defines `segment.Completer` and owns its repair loop (D-03).
 - `segment` returns only the WHERE fragment and its args. It does not run SQL.
 - `delivery` does not import `llm`.
 - Only `llm` imports the Anthropic SDK.
@@ -671,6 +687,7 @@ SSE broadcaster (D-09):
   - (g) The structure had no DECISIONS.md entry. This entry closes the gap.
 - AI listed options A, B and C for the approval transaction and recommended B. The owner chose B. The owner added `platform.WithTx`, the `pgx.Tx` parameters and one audience function for the count and the fan-out.
 - The owner moved test data into the package that uses it.
+- External review (claude.ai chat, findings B1–B8, N1–N5) found that the doc named a `Generator` interface that does not exist in the code. The owner chose the real names (`content.Streamer`, `segment.Completer`) and the note that `segment` owns its repair loop.
 
 ---
 
@@ -703,10 +720,12 @@ The case brief has no authentication requirement. The out-of-scope list sets "on
 ### Consequences
 - The token does not limit cost. A rate limit per token is out of scope. The 60 s timeout bounds the time of one request.
 - The frontend sends the token. A browser app cannot keep a shared secret. This is accepted for the case.
+- The SSE routes need the token too. `EventSource` cannot send it, so the frontend reads SSE with `fetch` (D-01). Planned, frontend step.
 
 ### AI contribution
 - AI proposed to add authentication later. The owner asked whether it should come now, and AI agreed because the generate route calls the paid API.
 - The `security-reviewer` agent found that the public default token and an open port together let a network user spend a real key. The owner chose both fixes: bind to `127.0.0.1` and log a startup warning. The owner added the 60 s timeout.
+- External review (claude.ai chat, findings B1–B8, N1–N5) found that `EventSource` cannot send the bearer token. The owner chose `fetch` for SSE.
 
 ---
 
