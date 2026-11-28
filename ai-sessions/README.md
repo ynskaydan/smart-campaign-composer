@@ -209,6 +209,11 @@ and CLAUDE.md, and I studied the decisions there. That chat is listed under
   the SSE reader. I removed session numbers from the docs and used step
   names instead, because numbers go stale.
 
+## 06c-live-api-verification.txt
+
+I ran make test-api with my own key. Both models passed: the
+structured output schema and text_delta streaming are now verified. I
+ran this session in parallel with 07, on a separate worktree.
 
 ## 07-approval-fan-out-and-delivery-worker.txt
 
