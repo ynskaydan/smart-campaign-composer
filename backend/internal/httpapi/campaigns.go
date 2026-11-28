@@ -12,6 +12,7 @@ import (
 
 	"github.com/ynskaydan/smart-campaign-composer/backend/internal/campaign"
 	"github.com/ynskaydan/smart-campaign-composer/backend/internal/content"
+	"github.com/ynskaydan/smart-campaign-composer/backend/internal/delivery"
 	"github.com/ynskaydan/smart-campaign-composer/backend/internal/segment"
 )
 
@@ -22,6 +23,8 @@ type Campaigns interface {
 	CheckEditable(ctx context.Context, id int64, version int32) error
 	GenerateContent(ctx context.Context, id int64, version int32, feedback string, emit func(content.Event)) (campaign.View, error)
 	EditContent(ctx context.Context, id int64, version int32, e campaign.Edit) (campaign.View, error)
+	Approve(ctx context.Context, id int64, version int32, expected delivery.Counts) (campaign.ApproveResult, error)
+	Cancel(ctx context.Context, id int64, version int32) (campaign.View, error)
 }
 
 type createCampaignRequest struct {

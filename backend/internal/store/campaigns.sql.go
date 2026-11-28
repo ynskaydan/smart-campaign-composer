@@ -11,6 +11,72 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const approveCampaign = `-- name: ApproveCampaign :one
+UPDATE campaigns
+SET status = 'approved', version = version + 1, updated_at = now()
+WHERE id = $1 AND version = $2 AND status = 'draft'
+RETURNING id, brief, status, version, segment_rule, sms_text, email_subject, email_body, discount_percent, created_at, updated_at, content_source
+`
+
+type ApproveCampaignParams struct {
+	ID      int64
+	Version int32
+}
+
+// ApproveCampaign: D-06 guard. 0 rows: the version or the status changed.
+func (q *Queries) ApproveCampaign(ctx context.Context, arg ApproveCampaignParams) (Campaign, error) {
+	row := q.db.QueryRow(ctx, approveCampaign, arg.ID, arg.Version)
+	var i Campaign
+	err := row.Scan(
+		&i.ID,
+		&i.Brief,
+		&i.Status,
+		&i.Version,
+		&i.SegmentRule,
+		&i.SmsText,
+		&i.EmailSubject,
+		&i.EmailBody,
+		&i.DiscountPercent,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ContentSource,
+	)
+	return i, err
+}
+
+const cancelCampaign = `-- name: CancelCampaign :one
+UPDATE campaigns
+SET status = 'cancelled', version = version + 1, updated_at = now()
+WHERE id = $1 AND version = $2 AND status IN ('draft', 'needs_review', 'approved')
+RETURNING id, brief, status, version, segment_rule, sms_text, email_subject, email_body, discount_percent, created_at, updated_at, content_source
+`
+
+type CancelCampaignParams struct {
+	ID      int64
+	Version int32
+}
+
+// CancelCampaign: D-06 guard. An approved campaign can be cancelled. A cancelled one cannot.
+func (q *Queries) CancelCampaign(ctx context.Context, arg CancelCampaignParams) (Campaign, error) {
+	row := q.db.QueryRow(ctx, cancelCampaign, arg.ID, arg.Version)
+	var i Campaign
+	err := row.Scan(
+		&i.ID,
+		&i.Brief,
+		&i.Status,
+		&i.Version,
+		&i.SegmentRule,
+		&i.SmsText,
+		&i.EmailSubject,
+		&i.EmailBody,
+		&i.DiscountPercent,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ContentSource,
+	)
+	return i, err
+}
+
 const createCampaign = `-- name: CreateCampaign :one
 INSERT INTO campaigns (brief, segment_rule)
 VALUES ($1, $2)
@@ -48,6 +114,53 @@ SELECT id, brief, status, version, segment_rule, sms_text, email_subject, email_
 
 func (q *Queries) GetCampaign(ctx context.Context, id int64) (Campaign, error) {
 	row := q.db.QueryRow(ctx, getCampaign, id)
+	var i Campaign
+	err := row.Scan(
+		&i.ID,
+		&i.Brief,
+		&i.Status,
+		&i.Version,
+		&i.SegmentRule,
+		&i.SmsText,
+		&i.EmailSubject,
+		&i.EmailBody,
+		&i.DiscountPercent,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ContentSource,
+	)
+	return i, err
+}
+
+const insertApproval = `-- name: InsertApproval :exec
+INSERT INTO approvals (campaign_id, approved_by, expected_sms, expected_email)
+VALUES ($1, $2, $3, $4)
+`
+
+type InsertApprovalParams struct {
+	CampaignID    int64
+	ApprovedBy    string
+	ExpectedSms   int32
+	ExpectedEmail int32
+}
+
+func (q *Queries) InsertApproval(ctx context.Context, arg InsertApprovalParams) error {
+	_, err := q.db.Exec(ctx, insertApproval,
+		arg.CampaignID,
+		arg.ApprovedBy,
+		arg.ExpectedSms,
+		arg.ExpectedEmail,
+	)
+	return err
+}
+
+const lockCampaign = `-- name: LockCampaign :one
+SELECT id, brief, status, version, segment_rule, sms_text, email_subject, email_body, discount_percent, created_at, updated_at, content_source FROM campaigns WHERE id = $1 FOR UPDATE
+`
+
+// LockCampaign reads the row and holds the lock until the transaction ends. Approval and cancel use it (D-06).
+func (q *Queries) LockCampaign(ctx context.Context, id int64) (Campaign, error) {
+	row := q.db.QueryRow(ctx, lockCampaign, id)
 	var i Campaign
 	err := row.Scan(
 		&i.ID,

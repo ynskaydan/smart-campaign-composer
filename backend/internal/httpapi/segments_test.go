@@ -152,7 +152,7 @@ func TestPreview(t *testing.T) {
 	validRule := `{"rule":{"predicates":[{"type":"abandoned_cart","days":30},{"type":"city_in","cities":["istanbul"]}]}}`
 	counter := func(matched, total delivery.Counts) func(context.Context, segment.Fragment) (delivery.Counts, error) {
 		return func(_ context.Context, f segment.Fragment) (delivery.Counts, error) {
-			if f.SQL == delivery.AllUsers.SQL {
+			if f.SQL == segment.All().SQL {
 				return total, nil
 			}
 			return matched, nil
@@ -230,7 +230,7 @@ func TestPreviewUsesFixedClockAndCompilesRule(t *testing.T) {
 	d := testDeps()
 	var seen segment.Fragment
 	d.CountAudience = func(_ context.Context, f segment.Fragment) (delivery.Counts, error) {
-		if f.SQL != delivery.AllUsers.SQL {
+		if f.SQL != segment.All().SQL {
 			seen = f
 		}
 		return delivery.Counts{SMS: 1, Email: 1}, nil

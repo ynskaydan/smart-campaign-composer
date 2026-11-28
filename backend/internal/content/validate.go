@@ -126,8 +126,8 @@ func HasBlock(is []Issue) bool {
 var (
 	// The checks run on an NFKC copy of the text, so ％ ﹪ and fullwidth digits are ASCII here.
 	// signRe finds a percent sign. wordRe finds "yüzde" or "yuzde".
-	signRe  = regexp.MustCompile(`%`)
-	wordRe  = regexp.MustCompile(`(?i)y[üu]zde`)
+	signRe = regexp.MustCompile(`%`)
+	wordRe = regexp.MustCompile(`(?i)y[üu]zde`)
 	// A number, or a range of numbers ("30-50", "30 – 50"). Every number of a range counts (D-05).
 	afterRe = regexp.MustCompile(`^(\s*)(\d+(?:[.,]\d+)?(?:\s?[-–—]\s?\d+(?:[.,]\d+)?)*)`)
 	// beforeRe: the number or range right before a sign. Leftmost-first gives the whole number ("130", not "30").

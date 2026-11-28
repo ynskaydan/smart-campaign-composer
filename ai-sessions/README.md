@@ -208,3 +208,26 @@ and CLAUDE.md, and I studied the decisions there. That chat is listed under
   and asked before it wrote anything. It also asked which session builds
   the SSE reader. I removed session numbers from the docs and used step
   names instead, because numbers go stale.
+
+
+## 07-approval-fan-out-and-delivery-worker.txt
+
+I built the approval, fan-out, cancel and the delivery worker in two
+phases.
+
+My decisions:
+- Lock loss: Claude found that a dropped lock connection can give two
+  leaders and double the rate. I chose theclaim runs on the
+  lock connection, with a pg_locks guard.
+- I added three changes to the plan: a 500 ms wait when the queue is
+  empty, a no_content block for a new draft, and the checkpoint.
+- W2 (name check gap in approval): I did not accept REPEATABLE READ. I
+  asked Claude to check the code first. No app code writes users or
+  consents, so I kept it as a documented limitation with an upgrade path.
+- Metrics: I restored the provider request counter. Requests and
+  outcomes are different facts, and only outcomes need the fenced rule.
+- I asked for a race detector run before the worker commit. It was clean.
+- The 429 pause did not stop rows that were already claimed. I asked
+  for a fix, because D-08 says the whole channel pauses.
+- I skipped low-value review notes and kept the wall-clock bounds that
+  had a large margin.

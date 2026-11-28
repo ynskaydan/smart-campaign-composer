@@ -1,4 +1,4 @@
-.PHONY: up down test test-go test-frontend migrate generate vuln secrets audit test-api lint lint-go lint-frontend
+.PHONY: up down test test-go test-race test-frontend migrate generate vuln secrets audit test-api lint lint-go lint-frontend
 
 COMPOSE := docker compose
 SQLC_IMAGE := sqlc/sqlc:1.31.1
@@ -18,6 +18,10 @@ test: test-go test-frontend
 
 test-go:
 	$(COMPOSE) --profile test run --rm --build test-go
+
+# Race detector on internal/delivery and tests/integration. Needs CGO, so it runs in a Debian image.
+test-race:
+	$(COMPOSE) --profile test run --rm --build test-race
 
 test-frontend:
 	$(COMPOSE) --profile test run --rm --build test-frontend

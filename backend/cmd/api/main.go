@@ -17,6 +17,7 @@ import (
 	"github.com/ynskaydan/smart-campaign-composer/backend/internal/delivery"
 	"github.com/ynskaydan/smart-campaign-composer/backend/internal/httpapi"
 	"github.com/ynskaydan/smart-campaign-composer/backend/internal/llm"
+	"github.com/ynskaydan/smart-campaign-composer/backend/internal/metrics"
 	"github.com/ynskaydan/smart-campaign-composer/backend/internal/platform"
 	"github.com/ynskaydan/smart-campaign-composer/backend/internal/segment"
 )
@@ -71,7 +72,7 @@ func run() error {
 		a := llm.NewAnthropic(cfg.AnthropicAPIKey, cfg.AnthropicModel, "")
 		completer, streamer = a, a
 	}
-	campaigns := &campaign.Service{DB: pool, LLM: streamer, Now: time.Now}
+	campaigns := &campaign.Service{DB: pool, Tx: pool, LLM: streamer, Now: time.Now}
 
 	router := httpapi.NewRouter(httpapi.Deps{
 		Token:   cfg.AppToken,
@@ -84,6 +85,7 @@ func run() error {
 		},
 		Ping:      pool.Ping,
 		Campaigns: campaigns,
+		Metrics:   metrics.New().Handler(),
 	})
 
 	// No WriteTimeout: the SSE route needs long-lived responses (D-09).
