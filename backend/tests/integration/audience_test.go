@@ -346,7 +346,7 @@ func TestAudienceAllWithoutRule(t *testing.T) {
 	newUser(t, tx, "A", "istanbul")
 	out := newUser(t, tx, "B", "ankara")
 	setConsent(t, tx, out, "sms", "opted_out")
-	got, err := delivery.CountAudience(context.Background(), tx, delivery.AllUsers)
+	got, err := delivery.CountAudience(context.Background(), tx, segment.All())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -354,7 +354,7 @@ func TestAudienceAllWithoutRule(t *testing.T) {
 }
 
 func TestAudienceUnknownChannel(t *testing.T) {
-	if _, _, err := delivery.AudienceQuery(delivery.Channel("push"), delivery.AllUsers); err == nil {
+	if _, _, err := delivery.AudienceQuery(delivery.Channel("push"), segment.All()); err == nil {
 		t.Fatal("want error")
 	}
 }

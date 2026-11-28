@@ -6,6 +6,28 @@ RETURNING *;
 -- name: GetCampaign :one
 SELECT * FROM campaigns WHERE id = $1;
 
+-- LockCampaign reads the row and holds the lock until the transaction ends. Approval and cancel use it (D-06).
+-- name: LockCampaign :one
+SELECT * FROM campaigns WHERE id = $1 FOR UPDATE;
+
+-- ApproveCampaign: D-06 guard. 0 rows: the version or the status changed.
+-- name: ApproveCampaign :one
+UPDATE campaigns
+SET status = 'approved', version = version + 1, updated_at = now()
+WHERE id = sqlc.arg(id) AND version = sqlc.arg(version) AND status = 'draft'
+RETURNING *;
+
+-- CancelCampaign: D-06 guard. An approved campaign can be cancelled. A cancelled one cannot.
+-- name: CancelCampaign :one
+UPDATE campaigns
+SET status = 'cancelled', version = version + 1, updated_at = now()
+WHERE id = sqlc.arg(id) AND version = sqlc.arg(version) AND status IN ('draft', 'needs_review', 'approved')
+RETURNING *;
+
+-- name: InsertApproval :exec
+INSERT INTO approvals (campaign_id, approved_by, expected_sms, expected_email)
+VALUES ($1, $2, $3, $4);
+
 -- SaveContent changes campaign content. D-06: version check, editable status, version + 1.
 -- 0 rows: stale version or not editable.
 -- name: SaveContent :one

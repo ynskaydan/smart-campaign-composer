@@ -19,9 +19,6 @@ const (
 	Email Channel = "email"
 )
 
-// AllUsers matches every user. With the consent and dedupe rules it gives the consented total of a channel.
-var AllUsers = segment.Fragment{SQL: "TRUE"}
-
 // Counts holds the recipient count per channel.
 type Counts struct{ SMS, Email int }
 

@@ -12,11 +12,14 @@ import (
 
 	"github.com/ynskaydan/smart-campaign-composer/backend/internal/campaign"
 	"github.com/ynskaydan/smart-campaign-composer/backend/internal/content"
+	"github.com/ynskaydan/smart-campaign-composer/backend/internal/delivery"
 	"github.com/ynskaydan/smart-campaign-composer/backend/internal/segment"
 )
 
 // fakeCampaigns is a fake of the Campaigns interface. Each field is one method.
 type fakeCampaigns struct {
+	approve  func(ctx context.Context, id int64, version int32, expected delivery.Counts) (campaign.ApproveResult, error)
+	cancel   func(ctx context.Context, id int64, version int32) (campaign.View, error)
 	create   func(ctx context.Context, brief string, r segment.Rule) (campaign.View, error)
 	get      func(ctx context.Context, id int64) (campaign.View, error)
 	check    func(ctx context.Context, id int64, version int32) error
@@ -38,6 +41,12 @@ func (f *fakeCampaigns) GenerateContent(ctx context.Context, id int64, v int32, 
 }
 func (f *fakeCampaigns) EditContent(ctx context.Context, id int64, v int32, e campaign.Edit) (campaign.View, error) {
 	return f.edit(ctx, id, v, e)
+}
+func (f *fakeCampaigns) Approve(ctx context.Context, id int64, v int32, exp delivery.Counts) (campaign.ApproveResult, error) {
+	return f.approve(ctx, id, v, exp)
+}
+func (f *fakeCampaigns) Cancel(ctx context.Context, id int64, v int32) (campaign.View, error) {
+	return f.cancel(ctx, id, v)
 }
 
 func draftView(id int64) campaign.View {
@@ -325,7 +334,8 @@ func TestEditContent(t *testing.T) {
 func TestCampaignRoutesNeedToken(t *testing.T) {
 	d := campaignDeps(&fakeCampaigns{})
 	for _, r := range [][2]string{{"POST", "/api/campaigns"}, {"GET", "/api/campaigns/1"},
-		{"POST", "/api/campaigns/1/content/generate"}, {"PUT", "/api/campaigns/1/content"}} {
+		{"POST", "/api/campaigns/1/content/generate"}, {"PUT", "/api/campaigns/1/content"},
+		{"POST", "/api/campaigns/1/approve"}, {"POST", "/api/campaigns/1/cancel"}} {
 		rec := httptest.NewRecorder()
 		NewRouter(d).ServeHTTP(rec, httptest.NewRequest(r[0], r[1], strings.NewReader("{}")))
 		if rec.Code != 401 {

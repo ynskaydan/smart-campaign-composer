@@ -73,7 +73,8 @@ func badContent() content.Content {
 func konyaRule() segment.Rule { return rule(cityRule("konya")) }
 
 func service(tx pgx.Tx, llm content.Streamer) *campaign.Service {
-	return &campaign.Service{DB: tx, LLM: llm, Now: func() time.Time { return now }}
+	// pgx.Tx.Begin opens a savepoint. A failed approval rolls back to it, and the test tx stays usable.
+	return &campaign.Service{DB: tx, Tx: tx, LLM: llm, Now: func() time.Time { return now }}
 }
 
 func create(t *testing.T, s *campaign.Service) campaign.View {

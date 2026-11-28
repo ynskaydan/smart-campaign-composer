@@ -71,7 +71,7 @@ func run() error {
 		a := llm.NewAnthropic(cfg.AnthropicAPIKey, cfg.AnthropicModel, "")
 		completer, streamer = a, a
 	}
-	campaigns := &campaign.Service{DB: pool, LLM: streamer, Now: time.Now}
+	campaigns := &campaign.Service{DB: pool, Tx: pool, LLM: streamer, Now: time.Now}
 
 	router := httpapi.NewRouter(httpapi.Deps{
 		Token:   cfg.AppToken,

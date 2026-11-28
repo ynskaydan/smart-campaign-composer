@@ -227,8 +227,7 @@ The case says: SMS at most 160 characters, email subject at most 80 characters. 
 - The segment estimate replaces `{{first_name}}` with a GSM-7 name of the budget length.
 - Grapheme counting is out of scope.
 - The UCS-2 estimate counts UTF-16 code units. A non-BMP emoji counts 2 (`content.EstimateSMS`, table test).
-- Planned (approval step): the approval check uses max(longest `first_name`, fallback length), not only the longest `first_name`.
-- Planned (approval step): the segment estimate counts the fallback. `Müşterimiz` contains `ş`, so it forces UCS-2.
+- The approval check uses max(longest `first_name`, fallback length), not only the longest `first_name` (`content.EffectiveLimits`, `campaign.Approve`).
 
 ### Why
 - The case says 160 characters. The system obeys that rule as written.
@@ -241,6 +240,7 @@ The case says: SMS at most 160 characters, email subject at most 80 characters. 
 - One long name in the audience reduces the budget for the whole campaign. The seed has names of 29 runes.
 - The audience can change between generation and approval. The approval check uses the data at approval.
 - A name with Turkish letters can force UCS-2 at send time. The estimate does not see this.
+- **Known limitation.** A row with an empty `first_name` gets the fallback `Müşterimiz`. It contains `ş`, so it forces UCS-2. The segment estimate does not count the fallback. The length check does count it (`content.EffectiveLimits`). An unconditional UCS-2 warning would show on every template with `{{first_name}}`, so it was dropped.
 - 3GPP TS 23.038 has a Turkish national language shift table. It can send some Turkish letters in GSM-7. Out of scope.
 
 ### AI contribution
@@ -377,7 +377,11 @@ Data and consent can change between approval and send.
 - Every query that changes campaign content uses `WHERE id = $1 AND version = $2 AND status IN ('draft','needs_review')` and sets `version = version + 1`. A stale or late write changes 0 rows.
 - Cancel stops unclaimed rows. In-flight rows complete.
 - Terminal condition: no rows in `pending`, `in_flight` or `retry_scheduled`.
-- The approval record stores who approved and when.
+- The approval record stores who approved and when. `approved_by` is `marketer` (one token user, D-12).
+- **Approval order.** `campaign.Approve` runs in one transaction. It locks the campaign row, then checks in this order: version (`409 version_conflict`), status `draft` (`409 not_approvable`), content exists (`422 no_content`), content validation with the longest `first_name` (`422 blocked`), row creation, counts (`409 count_mismatch`), all channels empty (`422 all_empty`). Any error rolls back. Nothing is written.
+- **No content.** A new draft has no content. `content_source` is NULL. Approval blocks it (`no_content`).
+- **Channel with 0 rows.** The approval succeeds with the warning `channel_empty` for that channel. The channel has no rows (D-03).
+- **Cancel.** `campaign.Cancel` runs in one transaction. A draft, a campaign in `needs_review` and an approved campaign can be cancelled. A cancelled campaign returns `409 not_cancellable`. The rows in `pending` and `retry_scheduled` become `cancelled`. In-flight rows complete.
 
 ### Why
 - What the marketer approved is what gets sent.
@@ -391,6 +395,7 @@ Data and consent can change between approval and send.
 ### Consequences
 - One transaction for all rows is acceptable at seed scale. At millions it needs batching (D-10).
 - A cancel does not stop messages already in flight.
+- **Known limitation.** The name-length check and the row creation are separate statements in one `READ COMMITTED` transaction. A user with a longer `first_name` who joins the audience between them is not checked. Reason: no api or worker code writes `users` or `consents`. The seed is the only writer. Upgrade path: if a later step adds user or consent edits, check the longest `first_name` on the inserted `deliveries` rows after `CreateRows`. Do not use `REPEATABLE READ`: a lock wait can end with a `40001` error, and the risk does not justify that path.
 - At scale, data changes between preview and approval. An exact match then causes frequent `409` responses. A tolerance is needed at scale (D-10).
 
 ### AI contribution

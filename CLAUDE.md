@@ -36,7 +36,7 @@ Module rules:
 - Transactions: `platform.WithTx`. Packages take `pgx.Tx`. No unit-of-work layer.
 - Approval: `campaign` opens the transaction. `delivery.CreateRows(ctx, tx, ...)` writes rows and returns counts per channel.
 - Preview count and fan-out use the same audience function in `delivery`. Do not write a second audience query. Preview counts can run in one `REPEATABLE READ` transaction (one snapshot).
-- Only `segment.Compile` creates a `segment.Fragment`. A `Fragment{` literal elsewhere can carry a value in SQL text. `delivery.AllUsers` breaks this today. Replace it when you write the fan-out (D-11).
+- Only `segment.Compile` and `segment.All` create a `segment.Fragment`. A `Fragment{` literal elsewhere can carry a value in SQL text.
 - Static queries: sqlc. Dynamic SQL (segment WHERE fragment, fan-out): `segment` + the audience function only.
 
 ## Invariants

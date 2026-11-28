@@ -1,5 +1,5 @@
-// Package campaign holds the campaign state: create, content generation, human edit (D-05, D-06).
-// The approval transaction comes in the approval step (D-11).
+// Package campaign holds the campaign state: create, content generation, human edit,
+// approval and cancel (D-05, D-06, D-11).
 package campaign
 
 import (
@@ -16,6 +16,7 @@ import (
 
 	"github.com/ynskaydan/smart-campaign-composer/backend/internal/content"
 	"github.com/ynskaydan/smart-campaign-composer/backend/internal/delivery"
+	"github.com/ynskaydan/smart-campaign-composer/backend/internal/platform"
 	"github.com/ynskaydan/smart-campaign-composer/backend/internal/segment"
 	"github.com/ynskaydan/smart-campaign-composer/backend/internal/store"
 )
@@ -56,6 +57,7 @@ type DB interface {
 // Service runs the campaign use cases.
 type Service struct {
 	DB  DB
+	Tx  platform.Beginner // opens the approval and cancel transactions (D-11)
 	LLM content.Streamer
 	Now func() time.Time // clock for "last N days" (D-06)
 }
@@ -257,6 +259,16 @@ func decodeRule(row store.Campaign) (segment.Rule, error) {
 	return r, nil
 }
 
+// contentOf reads the stored content fields. A NULL discount_percent stays nil and blocks (D-05).
+func contentOf(row store.Campaign) content.Content {
+	c := content.Content{SMSText: row.SmsText.String, EmailSubject: row.EmailSubject.String, EmailBody: row.EmailBody.String}
+	if row.DiscountPercent.Valid {
+		d := int(row.DiscountPercent.Int32)
+		c.DiscountPercent = &d
+	}
+	return c
+}
+
 // view builds the read model. lim is nil when the caller has no limits yet.
 func (s *Service) view(ctx context.Context, row store.Campaign, lim *content.Limits) (View, error) {
 	rule, err := decodeRule(row)
@@ -275,11 +287,7 @@ func (s *Service) view(ctx context.Context, row store.Campaign, lim *content.Lim
 		}
 		lim = &l
 	}
-	c := content.Content{SMSText: row.SmsText.String, EmailSubject: row.EmailSubject.String, EmailBody: row.EmailBody.String}
-	if row.DiscountPercent.Valid {
-		d := int(row.DiscountPercent.Int32)
-		c.DiscountPercent = &d
-	}
+	c := contentOf(row)
 	mode, err := content.ModeFor(row.ContentSource.String)
 	if err != nil {
 		return View{}, err

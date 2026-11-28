@@ -93,7 +93,7 @@ func (s *server) previewSegment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The consented total is the denominator of the 50% warning (D-03).
-	total, err := s.CountAudience(r.Context(), delivery.AllUsers)
+	total, err := s.CountAudience(r.Context(), segment.All())
 	if err != nil {
 		internalError(w, "count consented", err)
 		return

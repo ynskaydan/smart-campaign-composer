@@ -42,7 +42,7 @@ func TestAudienceSelectPerChannel(t *testing.T) {
 
 func TestAudienceSelectRejectsUnknownChannel(t *testing.T) {
 	for _, ch := range []Channel{"", "push", "sms; DROP TABLE users"} {
-		if _, _, err := AudienceQuery(ch, AllUsers); err == nil {
+		if _, _, err := AudienceQuery(ch, segment.All()); err == nil {
 			t.Errorf("channel %q must fail", ch)
 		}
 	}

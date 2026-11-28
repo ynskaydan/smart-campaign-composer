@@ -54,6 +54,8 @@ func NewRouter(d Deps) http.Handler {
 	api.HandleFunc("GET /api/campaigns/{id}", s.getCampaign)
 	api.HandleFunc("POST /api/campaigns/{id}/content/generate", s.generateContent)
 	api.HandleFunc("PUT /api/campaigns/{id}/content", s.editContent)
+	api.HandleFunc("POST /api/campaigns/{id}/approve", s.approveCampaign)
+	api.HandleFunc("POST /api/campaigns/{id}/cancel", s.cancelCampaign)
 	mux.Handle("/api/", bearerAuth(d.Token, api))
 	return mux
 }
