@@ -118,7 +118,7 @@ was strong, but it did not match two decisions.
 - Result: 6 tables, 5000 deterministic users, and tests for the generated
   columns. CI is green.
 
-  ## 05-audience-segment.txt
+## 05-audience-segment.txt
 
 The first Claude integration: brief in, validated rule and counts per
 channel out.
@@ -152,3 +152,38 @@ channel out.
   accepted") and proposed cuts for rules that tests already guard. I kept
   two rules that no test guards: rule text comes from the tree, and the
   frontend owns the warning texts.
+
+## 06-content.txt
+
+The second Claude integration: SMS and email content that streams per
+field, with validation, repair and needs_review.
+
+- **Scope choices.** Campaign row now, so needs_review is a real state and
+  the D-06 version rule is tested from this step. At generation,
+  {{first_name}} counts as the longest name in the audience: same data as
+  approval, so the marketer is not surprised later. Own partial JSON
+  parser, no new dependency. Backend only.
+- **A design gap in the plan.** Issues were recomputed on read, but the
+  validator has two modes. The same text blocks from the LLM and only warns
+  from a human. A needs_review campaign could show no blocking issue. I
+  added content_source to record who wrote the content last.
+- **Brief cross-check.** Claude proposed: the discount must be one of the
+  brief's percentages. I extended it: no percentage in the brief means no
+  discount. Otherwise the LLM can invent a discount, and text and field
+  agree, so the text check alone passes.
+- **The rule from session 05 worked.** A test failed at the 2000-rune
+  limit. Claude stated the cause first (the value was at the limit, not
+  over it), then fixed the test.
+- **Review round 1.** The reviewer found that an invented discount survives
+  a human edit. I found the root: the marketer could not edit the discount
+  field. The edit now includes it, out-of-range values block in both modes,
+  and the database has a CHECK. URLs block from the LLM and warn from a
+  human, because a marketer may add a real link.
+- **Stopping the regex race.** Rounds 2-4 found more percentage and URL
+  forms. I fixed a real bug, used one NFKC normalization step instead of
+  more regex, fixed a regression and the "%30-50" range pattern. Then I
+  closed the detection work. New findings go under one README line:
+  detection is heuristic, and a human edit gets warnings, not blocks.
+- **Mock and validator agree.** The mock read fewer brief formats than the
+  validator. A reviewer with the mock would get needs_review every time.
+  Both now use the same brief reader.
