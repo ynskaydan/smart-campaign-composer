@@ -7,6 +7,7 @@ Read the related D-xx entry before you change a design. Do not change a decision
 
 - `docker compose up` — full stack: db, migrate, seed, api, worker, mock provider, frontend. No `.env` needed.
 - `make test` — Go tests (unit + PostgreSQL, `campaign_test` database) and frontend tests (Vitest). Runs inside Docker. Mock LLM. No API key.
+- `make test-race` — `go test -race` on `internal/delivery` and `tests/integration`. Debian image, `CGO_ENABLED=1`. Not part of `make test`. Run it before a commit that changes the worker.
 - `make test-api` — real Claude API tests only. Build tag `apitest`. Needs `ANTHROPIC_API_KEY` in your shell. Spends tokens. The schema check and the `text_delta` stream test have not run yet (billing).
 - `make generate` — run `sqlc generate` (Docker).
 - `make migrate` — run app goose migrations through the `migrate` compose service.
@@ -44,11 +45,12 @@ Module rules:
 - LLM output never becomes SQL. Rule JSON → validator → segment compiler with placeholder counter (D-03).
 - An empty rule is blocked. One channel with 0 rows: warning, channel dropped. All channels with 0 rows: block (D-03).
 - The backend adds the consent filter. The LLM does not control consent. Consent is checked again at send time (D-03, D-06).
-- `lease_version` increments on every ownership change: claim, reaper release, shutdown release. Every status update of a claimed row uses `WHERE id = $1 AND lease_version = $2`. 0 rows changed = lease lost: log, drop, change nothing (D-02).
-- Prometheus counters change only when the fenced update changes 1 row. Dashboard counts come from `GROUP BY status` (D-02).
+- `lease_version` increments on every ownership change: claim, reaper release, shutdown release, requeue during a 429 pause. Every status update of a claimed row uses `WHERE id = $1 AND lease_version = $2`. 0 rows changed = lease lost: log, drop, change nothing (D-02).
+- `deliveries_total` (outcomes) changes only when the fenced update changes 1 row. `provider_requests_total` counts HTTP requests, so it counts a stale worker's request too (D-09). Dashboard counts come from `GROUP BY status` (D-02).
 - Idempotency key `c{campaign_id}:u{user_id}:{channel}` never changes between retries. The same key goes to the provider (D-07).
 - Fan-out dedupe is per channel: `phone_e164` for SMS, `email_norm` for email. Kept user: lowest `user_id` among group users that match the segment and are `opted_in` on that channel. Its `first_name` is used. One opt-out in the group blocks the send (D-07).
 - Retries count toward the 95/s token bucket, burst 1. One dispatcher per channel (advisory lock) (D-08).
+- The dispatcher claims rows on the connection that holds its advisory lock. A claim on another connection returns 0 rows. A claim error stops the dispatcher. A claim takes only rows of an approved campaign (D-08, D-06).
 - `deadline_at` is set once: `COALESCE(deadline_at, now() + interval '15 minutes')`. A 429 does not start it. If the next backoff ends after it, schedule one final attempt at the deadline (D-08).
 - A 429 pauses the whole channel until `Retry-After` (seconds or HTTP date, max 5 min). Other 4xx: permanent failure, except the idempotent replay `200` (D-08).
 - Check `stop_reason` before parsing LLM output. Only `end_turn` is parsed. API errors (429, 529) do not use a repair attempt. Max 2 repair attempts, then `needs_review` (D-03, D-05).

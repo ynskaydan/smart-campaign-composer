@@ -1,0 +1,10 @@
+# Race detector image. The race detector needs CGO and a C compiler, so this image is Debian, not Alpine.
+# Used by `make test-race`. Runs as non-root.
+FROM golang:1.27.4-bookworm
+ENV CGO_ENABLED=1 HOME=/tmp GOCACHE=/tmp/go-cache
+WORKDIR /src
+COPY go.mod go.sum* ./
+RUN go mod download
+COPY . .
+RUN chown -R nobody:nogroup /go /src
+USER nobody

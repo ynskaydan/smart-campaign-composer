@@ -17,6 +17,7 @@ import (
 	"github.com/ynskaydan/smart-campaign-composer/backend/internal/delivery"
 	"github.com/ynskaydan/smart-campaign-composer/backend/internal/httpapi"
 	"github.com/ynskaydan/smart-campaign-composer/backend/internal/llm"
+	"github.com/ynskaydan/smart-campaign-composer/backend/internal/metrics"
 	"github.com/ynskaydan/smart-campaign-composer/backend/internal/platform"
 	"github.com/ynskaydan/smart-campaign-composer/backend/internal/segment"
 )
@@ -84,6 +85,7 @@ func run() error {
 		},
 		Ping:      pool.Ping,
 		Campaigns: campaigns,
+		Metrics:   metrics.New().Handler(),
 	})
 
 	// No WriteTimeout: the SSE route needs long-lived responses (D-09).

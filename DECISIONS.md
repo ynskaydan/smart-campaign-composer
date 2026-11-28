@@ -92,9 +92,12 @@ Claim model inside Q1:
 - HTTP client timeout: 5 s. Lease: 30 s.
 - **Lease fencing.** Every status change of a claimed row uses `WHERE id = ? AND lease_version = ?`.
 - **Lease lost.** A fenced update that changes 0 rows means the lease was lost. The worker logs it and drops the result. It changes nothing.
-- Prometheus counters change only when the fenced update changes 1 row.
+- The outcome counter `deliveries_total` changes only when the fenced update changes 1 row. The request counter `provider_requests_total` counts HTTP requests and does not depend on it (D-09).
 - The reaper releases expired leases.
-- **Invariant:** `lease_version` increments on every ownership change: claim, reaper release, and graceful-shutdown release. Fencing depends on this one rule.
+- A requeue after a 429 pause (D-08) is an ownership change. It increments `lease_version`, like the reaper release and the shutdown release.
+- The reaper changes the owner, so it increments `lease_version`. It does not change `deadline_at` or `attempts`: a crash is not the fault of the message.
+- A claim takes only rows of an approved campaign. A reaped, released or retried row of a cancelled campaign ends as `cancelled`, not `retry_scheduled` (D-06).
+- **Invariant:** `lease_version` increments on every ownership change: claim, reaper release, graceful-shutdown release, and requeue during a 429 pause (D-08). Fencing depends on this one rule.
 - A retry is safe because the idempotency key does not change (D-07).
 - The migration path to Q2/Q3 for millions of messages is documented in README.
 
@@ -108,6 +111,7 @@ Claim model inside Q1:
 - One version rule for every ownership change keeps fencing in one mechanism. An extra `status = 'in_flight'` condition would split it into two.
 
 ### Consequences
+- **Known limitation.** Nothing limits how often the reaper can release one row. A row whose result write fails every time (a permanent database error, for example a provider `message_id` with a NUL character, which PostgreSQL `text` rejects) loops: claim, send, failed write, lease expires, reap. The idempotency key stops a duplicate delivery. The retry budget does not cover this loop, because the reaper does not change `attempts` or `deadline_at`. A cap on reaps per row is a later option. The review found this (NUL in `message_id`). The owner chose not to strip the character.
 - The reaper is a required component. Without it, a worker crash leaves rows in `in_flight` forever.
 - Polling adds database load. This is acceptable at seed scale (D-10).
 - A worker crash after the provider call and before the status write causes a retry. D-07 makes that retry safe.
@@ -376,6 +380,7 @@ Data and consent can change between approval and send.
 - Content cannot be edited after approval. Only cancel is supported.
 - Every query that changes campaign content uses `WHERE id = $1 AND version = $2 AND status IN ('draft','needs_review')` and sets `version = version + 1`. A stale or late write changes 0 rows.
 - Cancel stops unclaimed rows. In-flight rows complete.
+- **Cancel and retry.** An in-flight row can fail with a retryable error after the cancel. The fenced retry update then ends the row as `cancelled`, so it does not return to the queue. The reaper and the shutdown release follow the same rule. The claim takes only rows of an approved campaign.
 - Terminal condition: no rows in `pending`, `in_flight` or `retry_scheduled`.
 - The approval record stores who approved and when. `approved_by` is `marketer` (one token user, D-12).
 - **Approval order.** `campaign.Approve` runs in one transaction. It locks the campaign row, then checks in this order: version (`409 version_conflict`), status `draft` (`409 not_approvable`), content exists (`422 no_content`), content validation with the longest `first_name` (`422 blocked`), row creation, counts (`409 count_mismatch`), all channels empty (`422 all_empty`). Any error rolls back. Nothing is written.
@@ -435,6 +440,9 @@ Queues are at-least-once. A provider timeout is ambiguous: the message may have 
 - In each group, the opt-out check uses all users of the group. One `opted_out` blocks the send for that recipient.
 - The kept user is the lowest `user_id` among the group users that match the segment and are `opted_in` on that channel. Its `first_name` is used.
 - `deliveries` has `UNIQUE (campaign_id, channel, recipient)`. The database rejects a duplicate recipient.
+- **Provider contract.** `POST /v1/sms` with `{to, text}`. `POST /v1/email` with `{to, subject, text, html}`: the email carries the plain-text part and the HTML part. Header `Idempotency-Key`. `200` or `202` with `{message_id}` is sent. `200` with `Idempotent-Replayed: true` is sent. `429` with `Retry-After` pauses the channel (D-08). `5xx`, a timeout, a connection error and a `2xx` without `message_id` are retried with the same key. Every other `4xx` and every `3xx` is a permanent failure. `provider.Client` implements the contract. The mock provider must follow it.
+- A `2xx` without `message_id` is ambiguous: the message may be delivered. The worker retries. The provider replays by key.
+- A `message_id` longer than 255 characters is cut to 255. The message is sent. The id is only stored.
 
 ### Why
 - No retry on a timeout means a lost message. A lost message is worse than a duplicate.
@@ -485,6 +493,10 @@ At most 100 msg/s per channel. The mock provider returns 5xx, 429 and delays.
 - Exponential backoff with full jitter. Floor 1 s, cap 60 s.
 - After an outage, rows are processed in `next_attempt_at` order. No extra rule for load during an outage.
 - Other 4xx: permanent failure. Exception: the idempotent replay in D-07 returns `200`.
+- **Lock loss (option C).** An advisory lock belongs to one database session. If that session drops, PostgreSQL frees the lock. A second leader can then start while the old dispatcher still sends. Fix: the dispatcher holds the lock on a dedicated connection (`platform.ConnectLock`, not a pool connection, TCP keepalive 5 s). It claims rows on that same connection, one row per token. The claim SQL calls `holds_advisory_lock(ns, key)` for its own backend. A dead connection makes the claim fail, and the dispatcher stops at once. A connection without the lock claims 0 rows.
+- **Idle queue.** A claim that finds no row is followed by a wait of 500 ms (`delivery.IdleWait`). Without it, every token of an idle channel runs a claim query (about 95 per second).
+- A 429 sets the retry time of the row to `now + Retry-After`. It also pauses the limiter of the process.
+- **After a 429 is known, no new request starts on that channel until the pause ends.** Requests already on the wire complete. `Worker.handle` checks the pause right before `Send`. A paused channel requeues the row with `RequeueLease`: `next_attempt_at` is the end of the pause, `lease_version` increments (D-02), `attempts` and `last_error` do not change, because no request went out. A 429 that becomes known between the check and the start of one request does not stop that one request.
 
 ### Why
 - The contract is 100/s at the provider. 95/s leaves a margin for timing variance between token issue and arrival.
@@ -507,6 +519,8 @@ At most 100 msg/s per channel. The mock provider returns 5xx, 429 and delays.
 - A message that always gets a 5xx retries for 15 minutes (about 20 attempts). No circuit breaker (out of scope).
 - `COALESCE` makes the update idempotent. A second failure does not move the deadline.
 - Fairness between campaigns is out of scope. One large campaign can use all the capacity.
+- **Lock-loss bound.** After a lock loss the old leader cannot claim. Rows that it already holds finish. The tokens of the old and the new leader come from disjoint time ranges, so any 1 s window holds about 95 + 2 grants. Network jitter moves arrivals. The margin to the contract is 5. `TestWorkerFailover` checks at most 100 requests in any 1 s window at the provider.
+- **Known limitation.** The 429 pause is per process. A new leader does not know the pause of the old one. It gets a 429 and pauses again. The retry time of the row (`now + Retry-After`) limits the effect.
 
 ### AI contribution
 - The owner designed the token bucket, the global scope, the retry counting, the backoff and the error classes.
@@ -543,6 +557,8 @@ The case requires `/metrics`, `/health` and a live delivery dashboard. Setup is 
 - The frontend reads SSE with `fetch`, not `EventSource`. It reconnects by hand and gets a full snapshot (planned, frontend step).
 - One aggregation per tick, sent to all SSE clients.
 - No `campaign_id` label in Prometheus. Per-campaign data goes through SSE.
+- **Metrics.** `deliveries_total{channel,result}` (result: `sent`, `retry`, `failed`, `skipped`), `provider_requests_total{channel,class}` (class: `sent`, `retry`, `rate_limited`, `permanent`), `provider_request_duration_seconds{channel}` and `dispatcher_leader{channel}`. The worker serves `/metrics` and `/healthz` on `WORKER_METRICS_ADDR` (default `:8082`, bound to `127.0.0.1` in compose). The api serves its own `/metrics` (Go and process metrics). Both are open like `/healthz`.
+- **Outcome vs request.** `deliveries_total` counts outcomes of rows. It changes only when the fenced update changes 1 row (D-02), so a stale worker cannot count an outcome. `provider_requests_total` and the duration histogram count HTTP requests. `Worker.handle` records them right after `Sender.Send` returns, before any fenced update and independent of it. The provider client does not know the metrics (D-11). A stale worker did make its request, so the request counter counts it. The outcome counter does not count its result. `TestWorkerLostLeaseChangesNothing` checks both: 2 requests, 1 outcome.
 - The mock LLM shows a visible "MOCK LLM" banner.
 - Failure injection in the mock provider is seedable.
 - **Graceful shutdown:** drain for 10 s, then release the remaining leases. The worker service has `stop_grace_period: 15s`.
@@ -771,3 +787,10 @@ Auth: one user with a simple token (D-12). Cost limit per token.
 | The SDK has a partial JSON parser that the app can use. | **No.** Nothing exported for text deltas. | SDK source v2.9.0 |
 | Content schema accepted and structured output streams as `text_delta`. | **Not verified yet.** `TestAPIContentStreamsTextDelta` exists. It needs an owner run of `make test-api`. | `internal/llm/anthropic_api_test.go` |
 | `golang.org/x/text` for NFKC. | Already in the module graph (indirect via pgx) at v0.41.0, released 2026-08-11. Latest v0.44.0, released 2026-11-09. Maintained by the Go team. Now direct, same version. Owner approved. | proxy.golang.org `.info`, `go list -m -versions` |
+| `pg_try_advisory_lock(int, int)` in `pg_locks`. | **True.** `classid` is the first int, `objid` the second, `objsubid` is 2. A second session cannot take the lock. The lock is free after the first session closes. PostgreSQL 18.7. | `TestTryLockIsExclusiveAndMapsToPgLocks` |
+| `sqlc` knows the `pg_locks` view. | **No.** `relation "pg_locks" does not exist`. The claim calls the SQL function `holds_advisory_lock` (migration `20261129100000`). | `make generate` |
+| `golang.org/x/time/rate` can run on a simulated clock. | **True.** `Limiter.ReserveN(t, n)` and `Reservation.DelayFrom(t)` take an explicit time. v0.16.0 was released on 2026-08-19. Owner approved. | proxy.golang.org `.info`, `internal/delivery/limiter_test.go` |
+| `prometheus/client_golang` version. | The owner approved v1.25.0 (2026-10-08). v1.25.0 needs `golang.org/x/text` v0.42.0 (2026-09-08), and the owner pinned v0.41.0 (D-05). The code uses **v1.24.1** (2026-07-24, older than 14 days), so `x/text` stays v0.41.0. New indirect modules: `client_model`, `common`, `procfs`, `perks`, `xxhash`, `goautoneg`, `x/crypto`, `x/sys`, `protobuf`. `x/sync` moved to v0.23.0. Owner to confirm. | `go get` output, proxy.golang.org `.info` |
+| `govulncheck` with the new dependencies. | `make vuln` exits 0. No vulnerability in called code. It reports 1 vulnerability in an imported package that the code does not call. | `make vuln`, 2026-11-28 |
+| `govulncheck` with the new dependencies, `-show verbose`. | `Symbol Results: No vulnerabilities found.` Your code is affected by 0 vulnerabilities. 1 vulnerability in an imported package that the code does not call: `GO-2026-6975`, memory allocation amplification in W3C baggage parsing, `go.opentelemetry.io/otel@v1.33.0`, fixed in v1.47.0. The module comes through the Anthropic SDK. It is the same finding as in the earlier row. | `govulncheck@v1.9.0 -show verbose ./...`, 2026-11-28 |
+| Race detector on `internal/delivery` and `tests/integration`. | **Clean.** No `DATA RACE`. `make test-race` runs `go test -race` in a Debian golang image with `CGO_ENABLED=1` (the Alpine test image has no C compiler). | `make test-race`, 2026-11-28 |

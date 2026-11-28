@@ -30,6 +30,8 @@ type Deps struct {
 	CountAudience func(ctx context.Context, f segment.Fragment) (delivery.Counts, error)
 	Ping          func(ctx context.Context) error
 	Campaigns     Campaigns
+	// Metrics serves /metrics. It is open, like /healthz (D-09). Nil: no route.
+	Metrics http.Handler
 }
 
 // NewRouter returns the api handler with all routes.
@@ -47,6 +49,9 @@ func NewRouter(d Deps) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", healthz)
 	mux.HandleFunc("GET /readyz", s.readyz)
+	if d.Metrics != nil {
+		mux.Handle("GET /metrics", d.Metrics)
+	}
 	api := http.NewServeMux()
 	api.HandleFunc("POST /api/segments/generate", s.generateSegment)
 	api.HandleFunc("POST /api/segments/preview", s.previewSegment)
