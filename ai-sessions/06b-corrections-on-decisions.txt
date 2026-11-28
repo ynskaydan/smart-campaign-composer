@@ -1,0 +1,911 @@
+▗ ▗   ▖ ▖  Claude Code v2.1.332
+           Opus 5.5 · Claude Team
+ ▘▘   ▝▝   ~/Desktop/workspace/smart-campaign-composer
+
+
+❯ /plan Docs-only commit. No code changes. Follow the doc standard in CLAUDE.md 
+(STE).                                                                          
+Source: an external review in a claude.ai chat (findings B1–B8, N1–N5).         
+In each "AI contribution" section you change, add one line that names           
+this source. The owner made the decisions.                                      
+                                                                                
+Rule: if something is not implemented yet, write it as planned                  
+(with the session number). Do not describe it as done.                          
+                                                                                
+Changes:                                                                        
+1. D-06 Why: replace "Seed data is static..." Seed events are relative          
+   to now(), with no events 25–35 days ago. The 30-day boundary does not        
+   move across events during a review session. A rare false 409 is a safe       
+   failure: the UI shows the new count and asks again. Windows other than       
+   30 days (for example 60) are not protected.                                  
+2. D-03: "An integration test confirms that the API accepts the schema"         
+   is not true yet. Say it is not verified. Point to the Verification log.      
+3. D-04: the approval check uses max(longest first_name, fallback length)       
+   (planned, session 07). The fallback "Müşterimiz" contains "ş", so it         
+   forces UCS-2. The segment estimate will count the fallback (planned).        
+   The UCS-2 estimate counts UTF-16 code units: a non-BMP emoji is 2            
+   (planned). Add a note: 3GPP TS 23.038 has a Turkish national language        
+   shift table. Out of scope.                                                   
+4. D-05: add the content_source trade-off. content_source is per campaign,      
+   not per field. PUT sends all fields, so a save makes the marketer the        
+   owner of all fields. Warnings stay visible. The approval screen lists        
+   all warnings.                                                                
+5. D-09, D-12, D-01: the frontend reads SSE with fetch, not EventSource         
+   (EventSource cannot send Authorization or POST). The frontend                
+   reconnects by hand and gets a full snapshot. Update the D-01 line            
+   "Live updates: SSE".                                                         
+6. D-11 and CLAUDE.md: replace "Generator" with the real interface names        
+   in the code. Check them with grep (expected: content.Streamer,               
+   segment.Completer). Add: "segment owns its repair loop."                     
+7. D-01: remove the self-reference "(D-01)".                                    
+8. README known limitations: facts other than percentages (amounts in TL,       
+   deadlines, product names) are not checked. Windows other than 30 days        
+   can give a rare false 409.                                                   
+9. Check: does the seed run again on an existing Postgres volume, or skip?      
+   Write the behavior in README. If it skips, old data ages and the             
+   25–35 day gap moves. Say so.                                                 
+                                                                                
+Show me the full diff before you commit. Do not edit ai-sessions/.              
+  ⎿  Turned on plan mode
+
+  Searched for 1 pattern, read 3 files, listed 1 directory, ran 2 shell commands · 1 failed (ctrl+o to expand)
+
+⏺ Status: exploration is done. Two facts conflict with the brief. I need your
+  decision on them before I write the plan.
+
+⏺ Answered Claude's questions:
+  ⎿  · Item 3 says the UCS-2 estimate counting UTF-16 code units is planned. The
+     code already does it: content/smsenc.go:48 uses utf16.Encode, and 
+     smsenc_test.go:33 checks that 😀 is 2 units. How should D-04 describe this?
+     → Write as done (Recommended)
+     · Item 5: the frontend has no SSE client yet (no EventSource or fetch 
+     stream in frontend/src). The rule says I must give a session number for 
+     planned work. Which session builds the frontend SSE reader? → no session 
+     numbers, they go stale. use the step name: "planned (frontend
+     step)". same for the other planned items: "approval step", "mock provider
+     step". before release i'll sweep all "planned" lines.
+
+⏺ Updated plan
+  ⎿  /plan to preview
+  ⎿  Rejected Claude's plan:
+     ╭─────────────────────────────────────────────────────────────────────────╮
+     │ Plan: docs update from external review (B1–B8, N1–N5)                   │
+     │                                                                         │
+     │ Context                                                                 │
+     │                                                                         │
+     │ An external review in a claude.ai chat found doc errors and gaps        │
+     │ (B1–B8, N1–N5).                                                         │
+     │ The owner made the decisions. This is a docs-only commit. No code       │
+     │ changes.                                                                │
+     │ Files: DECISIONS.md, README.md, CLAUDE.md. Do not edit ai-sessions/ or  │
+     │ docs/case.md.                                                           │
+     │ Style: ASD-STE100 (CLAUDE.md doc standard).                             │
+     │                                                                         │
+     │ Rule for unbuilt work: write "planned (<step> step)". No session        │
+     │ numbers (owner decision).                                               │
+     │ Step tags used: approval step, frontend step.                           │
+     │                                                                         │
+     │ Facts found (read-only checks)                                          │
+     │                                                                         │
+     │ - Interfaces: content.Streamer                                          │
+     │   (backend/internal/content/generate.go:17), segment.Completer          │
+     │   (backend/internal/segment/generate.go:14). No Generator in code.      │
+     │ - Generator appears in DECISIONS.md:623 and CLAUDE.md:20 only.          │
+     │ - Seed: backend/cmd/seed/main.go:46 skips when users has rows. Data is  │
+     │   on the named volume db-data. make down runs docker compose down       │
+     │   (keeps the volume).                                                   │
+     │ - Seed events: backend/cmd/seed/generate.go:222 — recent 1–25 days, old │
+     │   35+ days, relative to now at seed time.                               │
+     │ - UTF-16 count is DONE: content/smsenc.go:48 (utf16.Encode), test       │
+     │   smsenc_test.go:33 (emoji = 2). Owner: write as done.                  │
+     │ - Fallback in estimate is NOT done: SMSWarnings replaces {{first_name}} │
+     │   with x × budget (GSM-7). Müşterimiz UCS-2 effect is not seen.         │
+     │ - Frontend has no SSE client yet.                                       │
+     │ - Verification log row for the segment schema: DECISIONS.md:736 ("Not   │
+     │   verified yet").                                                       │
+     │                                                                         │
+     │ Changes                                                                 │
+     │                                                                         │
+     │ Each changed "AI contribution" section gets this line:                  │
+     │ - External review (claude.ai chat, findings B1–B8, N1–N5) raised        │
+     │ <topic>. The owner decided the changes.                                 │
+     │                                                                         │
+     │ 1. D-06 Why (line 374). Replace "Exact match is the simplest and        │
+     │    strictest rule. Seed data is static, so a false 409 is unlikely."    │
+     │    with:                                                                │
+     │    - Exact match is the simplest and strictest rule.                    │
+     │    - Seed events are relative to now() at seed time. No event is 25–35  │
+     │      days old. During a review session, the 30-day boundary does not    │
+     │      move across an event.                                              │
+     │    - A rare false 409 is a safe failure. The UI shows the new count and │
+     │      asks again.                                                        │
+     │    - Windows other than 30 days (for example 60) do not have this gap.  │
+     │      They are not protected.                                            │
+     │      Add AI-contribution line to D-06.                                  │
+     │ 2. D-03 Consequences (line 183). Replace "An integration test confirms  │
+     │    that the API accepts the schema. (Accepted by the owner.)" with "Not │
+     │    verified yet. The integration test exists but has not run against    │
+     │    the live API (see Verification log)." Add AI-contribution line to    │
+     │    D-03.                                                                │
+     │ 3. D-04.                                                                │
+     │    - Decision: add "planned (approval step): the approval check uses    │
+     │      max(longest first_name, fallback length). The fallback is used     │
+     │      when a first_name is empty."                                       │
+     │    - Decision: add "planned (approval step): the segment estimate       │
+     │      counts the fallback. Müşterimiz contains ş, so it forces UCS-2."   │
+     │    - Decision: add "The UCS-2 estimate counts UTF-16 code units. A      │
+     │      non-BMP emoji counts 2 (content.EstimateSMS, table test)." (done)  │
+     │    - Consequences: add "3GPP TS 23.038 has a Turkish national language  │
+     │      shift table. It can send ş ğ ı in GSM-7. Out of scope."            │
+     │    - Add AI-contribution line.                                          │
+     │ 4. D-05 Consequences. Add the content_source trade-off:                 │
+     │    - content_source is per campaign, not per field.                     │
+     │    - PUT …/content sends all fields. A save makes the marketer the      │
+     │      owner of all fields, and LLM-mode blocks become warnings.          │
+     │    - Warnings stay visible. The approval screen lists all warnings      │
+     │      (planned, approval step).                                          │
+     │      Add AI-contribution line.                                          │
+     │ 5. SSE transport.                                                       │
+     │    - D-01 Decision line 37: "Live updates: SSE." → "Live updates: SSE.  │
+     │      The frontend reads it with fetch and a stream reader, not          │
+     │      EventSource (planned, frontend step)."                             │
+     │    - D-01 Consequences: add "EventSource cannot send Authorization      │
+     │      (D-12) or a POST body (D-05 generate route). The frontend          │
+     │      reconnects by hand and gets a full snapshot (D-09)."               │
+     │    - D-09 Decision line 523: add "The frontend reads SSE with fetch,    │
+     │      reconnects by hand and gets a full snapshot (planned, frontend     │
+     │      step)."                                                            │
+     │    - D-12 Consequences: add "The SSE routes need the token too.         │
+     │      EventSource cannot send it, so the frontend uses fetch (D-01)."    │
+     │    - AI-contribution line in D-01, D-09, D-12.                          │
+     │ 6. Interface names.                                                     │
+     │    - D-11 line 623 → "content defines content.Streamer and owns its     │
+     │      repair loop (D-05). segment defines segment.Completer and owns its │
+     │      repair loop (D-03)."                                               │
+     │    - CLAUDE.md:20 → "internal/content — Streamer interface, repair      │
+     │      loop, fact and length checks. Pure."                               │
+     │    - CLAUDE.md internal/segment line: add "Completer interface, own     │
+     │      repair loop."                                                      │
+     │    - AI-contribution line in D-11.                                      │
+     │ 7. D-01 self-reference. Line 55: "the same cooldown as npm (D-01)." →   │
+     │    "the same cooldown as npm."                                          │
+     │ 8. README Known limitations. Add:                                       │
+     │    - Only percentages are checked as facts. Amounts in TL, deadlines    │
+     │      and product names in the content are not checked (D-05).           │
+     │    - Segments with a window other than 30 days can give a rare false    │
+     │      409 at approval (D-06).                                            │
+     │ 9. README seed behavior. New short section (after Quick start):         │
+     │    - The seed runs on every docker compose up. If the users table has   │
+     │      rows, it does nothing.                                             │
+     │    - Data stays on the db-data volume. make down keeps it.              │
+     │    - Seed events are relative to the seed time. On an old volume the    │
+     │      data ages, and the 25–35 day gap moves (D-06).                     │
+     │    - To reseed: docker compose down -v, then docker compose up.         │
+     │                                                                         │
+     │ Also fix README "D-01 … D-11" → "D-01 … D-12" (stale). Ask owner at     │
+     │ diff review if unwanted.                                                │
+     │                                                                         │
+     │ Verification                                                            │
+     │                                                                         │
+     │ - grep -n "Generator" DECISIONS.md CLAUDE.md → no hits.                 │
+     │ - grep -n "(D-01)" DECISIONS.md → no self-reference inside D-01.        │
+     │ - grep -n "planned" DECISIONS.md README.md → each has a step tag.       │
+     │ - git diff shown in full to the owner. No commit before approval.       │
+     │ - Docs-only commit: no make test, no security-reviewer (CLAUDE.md). No  │
+     │   Claude attribution in the message.                                    │
+     │ - Commit message: docs: apply external review findings to decisions and │
+     │   readme.                                                               │
+     ╰─────────────────────────────────────────────────────────────────────────╯
+
+⏺ Updated plan
+  ⎿  /plan to preview
+
+⏺ Approved Claude's plan
+  ⎿  Plan saved to: ~/.claude/plans/snug-inventing-shamir.md · /plan to edit
+     Plan: docs update from external review (B1–B8, N1–N5)
+
+     Context
+
+     An external review in a claude.ai chat found doc errors and gaps (B1–B8,
+     N1–N5).
+     The owner made the decisions. This is a docs-only commit. No code changes.
+     Files: DECISIONS.md, README.md, CLAUDE.md. Do not edit ai-sessions/ or
+     docs/case.md.
+     Style: ASD-STE100 (CLAUDE.md doc standard).
+
+     Rule for unbuilt work: write "planned (<step> step)". No session numbers
+     (owner decision).
+     Step tags used: approval step, frontend step.
+
+     Facts found (read-only checks)
+
+     - Interfaces: content.Streamer (backend/internal/content/generate.go:17),
+       segment.Completer (backend/internal/segment/generate.go:14). No Generator
+       in code.
+     - Generator appears in DECISIONS.md:623 and CLAUDE.md:20 only.
+     - Seed: backend/cmd/seed/main.go:46 skips when users has rows. Data is on
+       the named volume db-data. make down runs docker compose down (keeps the
+       volume).
+     - Seed events: backend/cmd/seed/generate.go:222 — recent 1–25 days, old 35+
+       days, relative to now at seed time.
+     - UTF-16 count is DONE: content/smsenc.go:48 (utf16.Encode), test
+       smsenc_test.go:33 (emoji = 2). Owner: write as done.
+     - Fallback in estimate is NOT done: SMSWarnings replaces {{first_name}}
+       with x × budget (GSM-7). Müşterimiz UCS-2 effect is not seen.
+     - Frontend has no SSE client yet.
+     - Verification log row for the segment schema: DECISIONS.md:736 ("Not
+       verified yet").
+
+     Changes
+
+     Each changed "AI contribution" section gets this line:
+     - External review (claude.ai chat, findings B1–B8, N1–N5) raised <topic>. 
+     The owner decided the changes.
+
+     1. D-06 Why (line 374). Replace "Exact match is the simplest and strictest
+        rule. Seed data is static, so a false 409 is unlikely." with:
+        - Exact match is the simplest and strictest rule.
+        - Seed events are relative to now() at seed time. No event is 25–35 days
+          old. During a review session, the 30-day boundary does not move
+          across an event.
+        - A rare false 409 is a safe failure. The UI shows the new count and
+          asks again.
+        - Windows other than 30 days (for example 60) do not have this gap. They
+          are not protected.
+          Add AI-contribution line to D-06.
+     2. D-03 Consequences (line 183). Replace "An integration test confirms that
+        the API accepts the schema. (Accepted by the owner.)" with "Not
+        verified yet. The integration test exists but has not run against the
+        live API (see Verification log)." Add AI-contribution line to D-03.
+     3. D-04.
+        - Decision: add "planned (approval step): the approval check uses
+          max(longest first_name, fallback length). The fallback is used when a
+          first_name is empty."
+        - Decision: add "planned (approval step): the segment estimate counts
+          the fallback. Müşterimiz contains ş, so it forces UCS-2."
+        - Decision: add "The UCS-2 estimate counts UTF-16 code units. A non-BMP
+          emoji counts 2 (content.EstimateSMS, table test)." (done)
+        - Consequences: add "3GPP TS 23.038 has a Turkish national language
+          shift table. It can send ş ğ ı in GSM-7. Out of scope."
+        - Add AI-contribution line.
+     4. D-05 Consequences. Add the content_source trade-off:
+        - content_source is per campaign, not per field.
+        - PUT …/content sends all fields. A save makes the marketer the owner of
+          all fields.
+        - Then the fact and URL blocks become warnings. Variables, length,
+          discount range and empty fields still block in human mode.
+        - Warnings stay visible. The approval screen lists all warnings
+          (planned, frontend step).
+          Add AI-contribution line.
+     5. SSE transport.
+        - D-01 Decision line 37: "Live updates: SSE." → "Live updates: SSE. The
+          frontend reads it with fetch and a stream reader, not EventSource
+          (planned, frontend step)."
+        - D-01 Consequences: add "EventSource cannot send Authorization (D-12)
+          or a POST body (D-05 generate route). The frontend reconnects by hand
+          and gets a full snapshot (D-09)."
+        - D-09 Decision line 523: add "The frontend reads SSE with fetch,
+          reconnects by hand and gets a full snapshot (planned, frontend step)."
+        - D-12 Consequences: add "The SSE routes need the token too. EventSource
+          cannot send it, so the frontend uses fetch (D-01)."
+        - AI-contribution line in D-01, D-09, D-12.
+     6. Interface names.
+        - D-11 line 623 → "content defines content.Streamer and owns its repair
+          loop (D-05). segment defines segment.Completer and owns its repair
+          loop (D-03)."
+        - CLAUDE.md:20 → "internal/content — Streamer interface, repair loop,
+          fact and length checks. Pure."
+        - CLAUDE.md internal/segment line: add "Completer interface, own repair
+          loop."
+        - AI-contribution line in D-11.
+     7. D-01 self-reference. Line 55: "the same cooldown as npm (D-01)." → "the
+        same cooldown as npm."
+     8. README Known limitations. Add:
+        - Only percentages are checked as facts. Amounts in TL, deadlines and
+          product names in the content are not checked (D-05).
+        - Segments with a window other than 30 days can give a rare false 409 at
+          approval (D-06).
+     9. README seed behavior. New short section (after Quick start):
+        - The seed runs on every docker compose up. If the users table has rows,
+          it does nothing.
+        - Data stays on the db-data volume. make down keeps it.
+        - Seed events are relative to the seed time. On an old volume the data
+          ages, and the 25–35 day gap moves (D-06).
+        - To reseed: docker compose down -v, then docker compose up.
+
+     Also fix README "D-01 … D-11" → "D-01 … D-12" (stale). Ask owner at diff
+     review if unwanted.
+
+     Verification
+
+     - grep -n "Generator" DECISIONS.md CLAUDE.md → no hits.
+     - grep -n "(D-01)" DECISIONS.md → no self-reference inside D-01.
+     - grep -n "planned" DECISIONS.md README.md → each has a step tag.
+     - git diff shown in full to the owner. No commit before approval.
+     - Docs-only commit: no make test, no security-reviewer (CLAUDE.md). No
+       Claude attribution in the message.
+     - Commit message: docs: apply external review findings to decisions and 
+       readme.
+
+  Read 1 file (ctrl+o to expand)
+
+⏺ Update(DECISIONS.md)
+  ⎿  Added 1 line, removed 1 line
+      34  - `ANTHROPIC_MODEL` is checked against an allowlist: `claude-so
+          nnet-5-5`, `claude-opus-5-5`. Any other value fails at startup.
+      35  - Frontend: Vue 3 + Vite + TypeScript + Pinia. Tests: Vitest.
+      36  - npm dependencies are resolved with a 14-day cooldown (`npm in
+          stall --before=<date>`). `package-lock.json` pins them.
+      37 -- Live updates: SSE.                                           
+      37 +- Live updates: SSE. The frontend reads it with `fetch` and a s
+         +tream reader, not `EventSource` (planned, frontend step).      
+      38 
+      39  ### Why
+      40  - The worker and rate limiter model fits goroutines.
+
+⏺ Update(DECISIONS.md)
+  ⎿  Added 1 line, removed 1 line
+      52  - Verified in SDK source v2.9.0 and v2.15.0 (`message.go`): `Ou
+          tputConfigParam` has `Format JSONOutputFormatParam` and `Effort
+           OutputConfigEffort`. `JSONOutputFormatParam` has `Schema map[s
+          tring]any`. Streamed text arrives as `TextDelta{Text}`.
+      53  - The model is configurable, but some request parameters are no
+          t valid on every model. Requests send only parameters valid on
+          both allowlisted models (D-05).
+      54  - A new model needs an allowlist change and a test run.
+      55 -- **SDK version.** v2.9.0 was released on 2026-11-10. It is the
+         - newest v2 release that is at least 14 days old, the same coold
+         -own as npm (D-01). Every v2 release from v2.0.0 to v2.15.0 and 
+         -v1.84.0 have the types that we use. `OutputConfigParam` is iden
+         -tical in v2.9.0 and v2.15.0. The v2.10.0 to v2.15.0 changelogs 
+         -list no Messages API change. Move to a newer release only with 
+         -the owner.                                                     
+      55 +- **SDK version.** v2.9.0 was released on 2026-11-10. It is the
+         + newest v2 release that is at least 14 days old, the same coold
+         +own as npm. Every v2 release from v2.0.0 to v2.15.0 and v1.84.0
+         + have the types that we use. `OutputConfigParam` is identical i
+         +n v2.9.0 and v2.15.0. The v2.10.0 to v2.15.0 changelogs list no
+         + Messages API change. Move to a newer release only with the own
+         +er.                                                            
+      56  - **Client uses only what the app passes.** `anthropic.NewClien
+          t` reads `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPI
+          C_PROFILE` and `ANTHROPIC_BASE_URL` by default. A stray `ANTHRO
+          PIC_BASE_URL` would send the key to another host. `llm.NewAnthr
+          opic` passes `WithoutEnvironmentDefaults`, the key and a fixed
+          base URL. A test sets the variables and checks that they have n
+          o effect.
+      57  - v2.9.0 sends the API key as `Authorization: Bearer`, not `x-a
+          pi-key`. The live API accepted it (see Verification log).
+      58 
+
+⏺ Update(DECISIONS.md)
+  ⎿  Added 1 line
+      55  - **SDK version.** v2.9.0 was released on 2026-11-10. It is the
+           newest v2 release that is at least 14 days old, the same coold
+          own as npm. Every v2 release from v2.0.0 to v2.15.0 and v1.84.0
+           have the types that we use. `OutputConfigParam` is identical i
+          n v2.9.0 and v2.15.0. The v2.10.0 to v2.15.0 changelogs list no
+           Messages API change. Move to a newer release only with the own
+          er.
+      56  - **Client uses only what the app passes.** `anthropic.NewClien
+          t` reads `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPI
+          C_PROFILE` and `ANTHROPIC_BASE_URL` by default. A stray `ANTHRO
+          PIC_BASE_URL` would send the key to another host. `llm.NewAnthr
+          opic` passes `WithoutEnvironmentDefaults`, the key and a fixed
+          base URL. A test sets the variables and checks that they have n
+          o effect.
+      57  - v2.9.0 sends the API key as `Authorization: Bearer`, not `x-a
+          pi-key`. The live API accepted it (see Verification log).
+      58 +- `EventSource` cannot send an `Authorization` header (D-12). I
+         +t cannot send a POST body (the content generate route, D-05). T
+         +he frontend reads SSE with `fetch`, reconnects by hand and gets
+         + a full snapshot (D-09). Planned, frontend step.               
+      59 
+      60  ### AI contribution
+      61  - AI listed "Go or PHP" and the live transport (polling, SSE, W
+          ebSocket) as open questions. The owner selected the stack.
+
+⏺ Update(DECISIONS.md)
+  ⎿  Added 1 line
+      66  - AI listed the options for the SDK version and checked the typ
+          es in the module zips. The owner chose v2.9.0 (14-day cooldown)
+          .
+      67  - The owner asked whether `NewClient` reads environment variabl
+          es. It does. AI changed the client to ignore them and added tes
+          ts.
+      68  - **Later change (D-11).** AI found that a single `LLMClient` i
+          nterface conflicts with the rule "the consumer defines the inte
+          rface". The owner replaced it with concrete types in `llm` and
+          one interface per consumer.
+      69 +- External review (claude.ai chat, findings B1–B8, N1–N5) found
+         + that `EventSource` cannot send `Authorization` or a POST body,
+         + and found the self-reference in the SDK version note. The owne
+         +r decided the changes.                                         
+      70 
+      71  ---
+      72 
+
+⏺ Update(DECISIONS.md)
+  ⎿  Added 1 line, removed 1 line
+      182  - The 50% warning does not catch every semantic error (for exa
+           mple, an inverted condition at 20%). The human check of the ge
+           nerated rule text and the count is the main guard.
+      183  - Verified: structured outputs and strict tool use share one J
+           SON Schema subset. `minLength`, `maxLength`, `minimum`, `maxim
+           um`, `oneOf` and recursive schemas are not supported and retur
+           n a 400. The backend checks `days` bounds and enum membership.
+      184  - The output is a discriminated union: `kind: "rule"` or `kind
+           : "unsupported"`, using `anyOf`.
+      185 -- Verified: `anyOf` is not allowed in the same schema object a
+          -s `type` or `properties`. The `anyOf` must be in its own schem
+          -a object, for example the value of a `result` property. A root
+          --level `anyOf` is not verified in the docs. An integration tes
+          -t confirms that the API accepts the schema. (Accepted by the o
+          -wner.)                                                        
+      185 +- Verified: `anyOf` is not allowed in the same schema object a
+          +s `type` or `properties`. The `anyOf` must be in its own schem
+          +a object, for example the value of a `result` property. A root
+          +-level `anyOf` is not verified in the docs. Not verified yet. 
+          +The integration test exists, but it has not run against the li
+          +ve API (see Verification log). (Accepted by the owner.)       
+      186  - Verified: the output can fail to match the schema when `stop
+           _reason` is `refusal` or `max_tokens`.
+      187  - **`stop_reason` check before parsing.** Any value other than
+            `end_turn` means no parse. `refusal`: the UI shows the reason
+           . `max_tokens`: an error that does not use a repair attempt.
+      188 
+
+⏺ Update(DECISIONS.md)
+  ⎿  Added 1 line
+      198  - **Missed in review, found in verification.** AI did not see
+           during the review that current models reject a forced `tool_ch
+           oice` (400). AI listed M1, M2 and M3. The owner chose M3.
+      199  - The owner chose effort `medium` for the segment call.
+      200  - AI proposed the `kind` discriminator and the `stop_reason` c
+           heck. The owner accepted both, chose `anyOf`, and defined the
+           handling of `refusal` and `max_tokens`.
+      201 +- External review (claude.ai chat, findings B1–B8, N1–N5) foun
+          +d that the claim "an integration test confirms the schema" was
+          + not true. The owner changed it to "not verified".            
+      202 
+      203  ---
+      204 
+
+⏺ Update(DECISIONS.md)
+  ⎿  Added 3 lines
+      225  - **Name budget at generation.** `{{first_name}}` counts as th
+           e longest `first_name` of the kept users in the channel audien
+           ce. The query is the audience function (`delivery.MaxFirstName
+           Runes`). The budget is never below the fallback length. The pr
+           ompt tells the model the budget.
+      226  - The segment estimate replaces `{{first_name}}` with a GSM-7
+           name of the budget length.
+      227  - Grapheme counting is out of scope.
+      228 +- The UCS-2 estimate counts UTF-16 code units. A non-BMP emoji
+          + counts 2 (`content.EstimateSMS`, table test).                
+      229 +- Planned (approval step): the approval check uses max(longest
+          + `first_name`, fallback length), not only the longest `first_n
+          +ame`.                                                         
+      230 +- Planned (approval step): the segment estimate counts the fal
+          +lback. `Müşterimiz` contains `ş`, so it forces UCS-2.         
+      231 
+      232  ### Why
+      233  - The case says 160 characters. The system obeys that rule as
+           written.
+
+⏺ Update(DECISIONS.md)
+  ⎿  Added 1 line
+      240  - One long name in the audience reduces the budget for the who
+           le campaign. The seed has names of 29 runes.
+      241  - The audience can change between generation and approval. The
+            approval check uses the data at approval.
+      242  - A name with Turkish letters can force UCS-2 at send time. Th
+           e estimate does not see this.
+      243 +- 3GPP TS 23.038 has a Turkish national language shift table. 
+          +It can send some Turkish letters in GSM-7. Out of scope.      
+      244 
+      245  ### AI contribution
+      246  - AI raised the encoding question (GSM-7 vs. UCS-2) and the qu
+           estion of checking before or after personalization.
+
+⏺ Update(DECISIONS.md)
+  ⎿  Added 1 line
+      248  - The check with the longest `first_name` in the audience is t
+           he owner's idea. AI did not propose it.
+      249  - AI found that D-04 set only the SMS limit, while the case al
+           so limits the email subject to 80 characters. The owner added
+           the 80-rune subject limit.
+      250  - AI found that D-04 did not say what `{{first_name}}` counts
+           as at generation. AI listed a fixed estimate and the longest n
+           ame in the audience. The owner chose the longest name in the a
+           udience.
+      251 +- External review (claude.ai chat, findings B1–B8, N1–N5) foun
+          +d that the fallback `Müşterimiz` forces UCS-2 and that the app
+          +roval check and the estimate did not count it. It also raised 
+          +the UTF-16 count and the 3GPP shift table. The owner decided t
+          +he changes.                                                   
+      252 
+      253  ---
+      254 
+
+⏺ Update(DECISIONS.md)
+  ⎿  Added 1 line
+      321  - Thinking stays on (adaptive) on both models. Effort controls
+            its depth. The measured latency per model goes into README.
+      322  - With thinking on, the stream can contain `thinking` blocks b
+           efore the text block. The partial parser reads only the text b
+           lock.
+      323  - `refusal` or `max_tokens` can produce output that does not m
+           atch the schema. The backend checks `stop_reason` first, with
+           the same rules as D-03.
+      324 +- **`content_source` trade-off.** `content_source` is per camp
+          +aign, not per field. `PUT …/content` sends all fields. A save 
+          +makes the marketer the owner of all fields. Then the fact and 
+          +URL blocks become warnings. Variables, length, discount range 
+          +and empty fields still block in human mode. Warnings stay visi
+          +ble. The approval screen lists all warnings (planned, frontend
+          + step).                                                       
+      325 
+      326  **Thinking facts, verified in the live docs:**
+      327 
+
+⏺ Update(DECISIONS.md)
+  ⎿  Added 1 line
+      349  - The `security-reviewer` agent found gaps in percentage and U
+           RL detection, and that a human edit could keep an LLM discount
+            that is not in the brief. The owner found the root: the marke
+           ter could not edit `discount_percent`. The owner chose the edi
+           table field, the range block in both modes, the CHECK, NULL in
+           stead of -1, the human warning for the cross-check and the URL
+            block/warning split.
+      350  - Review round 2 found a sign-number bug, fullwidth forms and
+           domains with Turkish letters. The owner chose one NFKC step in
+           stead of more regex, letters in domain labels, and the same br
+           ief reader for the mock. The owner approved `golang.org/x/text
+           ` as a direct dependency.
+      351  - Review round 3 found a regression of the NFKC step (`…ornek.
+           com`), ranges (`%30-50`) and zero-width characters. The owner
+           chose to fix all three and closed the detection work.
+      352 +- External review (claude.ai chat, findings B1–B8, N1–N5) foun
+          +d the `content_source` trade-off: one source per campaign, not
+          + per field. The owner decided to document it.                 
+      353 
+      354  ---
+      355 
+⏺ Update(DECISIONS.md)
+  ⎿  Added 3 lines, removed 1 line
+      381  ### Why
+      382  - What the marketer approved is what gets sent.
+      383  - The marketer approves the real count.
+      384 -- Exact match is the simplest and strictest rule. Seed data is
+          - static, so a false `409` is unlikely.                        
+      384 +- Exact match is the simplest and strictest rule.             
+      385 +- Seed events are relative to `now()` at seed time. No event i
+          +s 25–35 days old. During a review session, the 30-day boundary
+          + does not move across an event. A rare false `409` is a safe f
+          +ailure: the UI shows the new count and asks again.            
+      386 +- Windows other than 30 days (for example 60) do not have this
+          + gap. They are not protected.                                 
+      387  - A user who opts out after approval is still protected.
+      388  - Optimistic locking stops a second dispatch on a double click
+           .
+      389 
+
+⏺ Update(DECISIONS.md)
+  ⎿  Added 1 line
+      397  - AI listed "a user opts out during the send" as a risk. AI di
+           d not propose a mitigation. The owner specified the re-check a
+           t send time.
+      398  - The owner chose optimistic locking, the timezone, the no-edi
+           t rule and the `expected_count` + 409 mechanism. AI proposed t
+           he cancel semantics; the owner accepted them.
+      399  - AI found that a percentage rule fails for small counts. The
+           owner removed the 10% rule and chose an exact match.
+      400 +- External review (claude.ai chat, findings B1–B8, N1–N5) foun
+          +d that "seed data is static" was not a correct reason. The own
+          +er replaced it with the relative-date seed and the 25–35 day g
+          +ap.                                                           
+      401 
+      402  ---
+      403 
+
+⏺ Update(DECISIONS.md)
+  ⎿  Added 1 line
+      534  - Index on `deliveries (campaign_id, status)` for the dashboar
+           d `GROUP BY status`.
+      535  - `/healthz` (liveness) and `/readyz` (database check, and a f
+           lag when the mock LLM is active).
+      536  - SSE for the dashboard: no write timeout on the SSE route, he
+           artbeat comments, a full snapshot on reconnect.
+      537 +- The frontend reads SSE with `fetch`, not `EventSource`. It r
+          +econnects by hand and gets a full snapshot (planned, frontend 
+          +step).                                                        
+      538  - One aggregation per tick, sent to all SSE clients.
+      539  - No `campaign_id` label in Prometheus. Per-campaign data goes
+            through SSE.
+      540  - The mock LLM shows a visible "MOCK LLM" banner.
+
+⏺ Update(DECISIONS.md)
+  ⎿  Added 1 line
+      565  - AI gave F4 and F5 as "or" options. The owner removed the cho
+           ices and set the drain time and the migrate service.
+      566  - AI found the conflict between the 10 s drain and Docker's 10
+            s default grace period. The owner set `stop_grace_period: 15s
+           `.
+      567  - AI proposed the dashboard index. The owner accepted it and c
+           larified the `/metrics` wording.
+      568 +- External review (claude.ai chat, findings B1–B8, N1–N5) foun
+          +d that `EventSource` cannot send `Authorization` or a POST bod
+          +y. The owner chose `fetch` with a manual reconnect.           
+      569 
+      570  ---
+      571 
+
+⏺ Update(DECISIONS.md)
+  ⎿  Added 1 line, removed 1 line
+      635 
+      636  Module rules:
+      637  - `segment` and `content` are pure. They do not import the dat
+           abase, HTTP or the Anthropic SDK directly. They do I/O only th
+           rough interfaces that they define.
+      638 -- `content` defines a `Generator` interface and owns the repai
+          -r loop (D-05). `segment` defines its own interface in the same
+          - way.                                                         
+      638 +- `content` defines `content.Streamer` and owns its repair loo
+          +p (D-05). `segment` defines `segment.Completer` and owns its r
+          +epair loop (D-03).                                            
+      639  - `segment` returns only the WHERE fragment and its args. It d
+           oes not run SQL.
+      640  - `delivery` does not import `llm`.
+      641  - Only `llm` imports the Anthropic SDK.
+
+⏺ Update(DECISIONS.md)
+  ⎿  Added 1 line
+      686    - (g) The structure had no DECISIONS.md entry. This entry cl
+           oses the gap.
+      687  - AI listed options A, B and C for the approval transaction an
+           d recommended B. The owner chose B. The owner added `platform.
+           WithTx`, the `pgx.Tx` parameters and one audience function for
+            the count and the fan-out.
+      688  - The owner moved test data into the package that uses it.
+      689 +- External review (claude.ai chat, findings B1–B8, N1–N5) foun
+          +d that the doc named a `Generator` interface that does not exi
+          +st in the code. The owner chose the real names (`content.Strea
+          +mer`, `segment.Completer`) and the note that `segment` owns it
+          +s repair loop.                                                
+      690 
+      691  ---
+      692 
+
+⏺ Update(DECISIONS.md)
+  ⎿  Added 1 line
+      719  ### Consequences
+      720  - The token does not limit cost. A rate limit per token is out
+            of scope. The 60 s timeout bounds the time of one request.
+      721  - The frontend sends the token. A browser app cannot keep a sh
+           ared secret. This is accepted for the case.
+      722 +- The SSE routes need the token too. `EventSource` cannot send
+          + it, so the frontend reads SSE with `fetch` (D-01). Planned, f
+          +rontend step.                                                 
+      723 
+      724  ### AI contribution
+      725  - AI proposed to add authentication later. The owner asked whe
+           ther it should come now, and AI agreed because the generate ro
+           ute calls the paid API.
+
+⏺ Update(DECISIONS.md)
+  ⎿  Added 1 line
+      724  ### AI contribution
+      725  - AI proposed to add authentication later. The owner asked whe
+           ther it should come now, and AI agreed because the generate ro
+           ute calls the paid API.
+      726  - The `security-reviewer` agent found that the public default
+           token and an open port together let a network user spend a rea
+           l key. The owner chose both fixes: bind to `127.0.0.1` and log
+            a startup warning. The owner added the 60 s timeout.
+      727 +- External review (claude.ai chat, findings B1–B8, N1–N5) foun
+          +d that `EventSource` cannot send the bearer token. The owner c
+          +hose `fetch` for SSE.                                         
+      728 
+      729  ---
+      730 
+
+⏺ Update(CLAUDE.md)
+  ⎿  Added 1 line, removed 1 line
+      17  - `backend/` — one Go module. `frontend/` — Vue 3 + Vite + TS +
+           Pinia.
+      18  - `cmd/{api,worker,mockprovider,seed}` — entry points. No `cmd/
+          migrate`.
+      19  - `internal/segment` — rule schema, validator, WHERE fragment +
+           args, rule text from tree. Pure.
+      20 -- `internal/content` — `Generator` interface, repair loop, fact
+         - and length checks. Pure.                                      
+      20 +- `internal/content` — `Streamer` interface, repair loop, fact 
+         +and length checks. Pure.                                       
+      21  - `internal/campaign` — campaign state, approval transaction.
+      22  - `internal/delivery` — audience function, `CreateRows`, claim,
+           workers, reaper, limiter, retry, `Stats()`.
+      23  - `internal/llm` — concrete Anthropic and mock types. The only
+          package that imports the SDK.
+
+⏺ Update(README.md)
+  ⎿  Added 7 lines
+      20 
+      21  No `.env` is necessary. Without an API key, the app will use a
+          mock LLM. When the LLM features exist, copy `.env.example` to `
+          .env` and set `ANTHROPIC_API_KEY` to use the real Claude API.
+      22 
+      23 +## Seed data                                                   
+      24 +                                                               
+      25 +- The seed runs on every `docker compose up`. If the `users` ta
+         +ble has rows, it does nothing.                                 
+      26 +- Data stays on the `db-data` volume. `make down` keeps it.    
+      27 +- Seed events are relative to the seed time. On an old volume t
+         +he data ages. The 25–35 day gap moves with it (D-06).          
+      28 +- To seed again: `docker compose down -v`, then `docker compose
+         + up`.                                                          
+      29 +                                                               
+      30  ## Commands
+      31 
+      32  | Command | What it does |
+
+⏺ Update(README.md)
+  ⎿  Added 1 line, removed 1 line
+      43  ## Docs
+      44 
+      45  - `docs/case.md`: case brief (Turkish).
+      46 -- `DECISIONS.md`: design decisions D-01 … D-11.                
+      46 +- `DECISIONS.md`: design decisions D-01 … D-12.                
+      47  - `CLAUDE.md`: rules for AI-assisted work in this repo.
+      48 
+      49  ## Known limitations
+
+⏺ Update(README.md)
+  ⎿  Added 2 lines
+      52    They are accepted: they are not in the app build, and the npm
+           fix is a downgrade. `make audit` fails only on high or critica
+          l.
+      53  - Seed phone numbers use real Turkish mobile prefixes (530–559)
+          . Turkey has no reserved fictional range, so a seed number can
+          belong to a real person. This is accepted: no message leaves th
+          e system. Only the mock provider receives messages. Seed emails
+           use `@example.com`.
+      54  - Percentage and URL detection in content is heuristic. A human
+           edit gets warnings, not blocks, for these checks (D-05).
+      55 +- Content checks only percentages as facts. Amounts in TL, dead
+         +lines and product names are not checked (D-05).                
+      56 +- A segment with a window other than 30 days (for example 60) c
+         +an give a rare false `409` at approval (D-06).                 
+      57  - Email dedupe lowercases ASCII only (`COLLATE "C"`, D-07). Ema
+          ils that differ only in non-ASCII case, for example `Ç@x.com` a
+          nd `ç@x.com`, are not duplicates. The seed uses ASCII emails, s
+          o it does not hit this case.
+
+⏺ Now the CLAUDE.md segment line, then checks and the diff.
+
+⏺ Update(CLAUDE.md)
+  ⎿  Added 1 line, removed 1 line
+      16 
+      17  - `backend/` — one Go module. `frontend/` — Vue 3 + Vite + TS +
+           Pinia.
+      18  - `cmd/{api,worker,mockprovider,seed}` — entry points. No `cmd/
+          migrate`.
+      19 -- `internal/segment` — rule schema, validator, WHERE fragment +
+         - args, rule text from tree. Pure.                              
+      19 +- `internal/segment` — rule schema, validator, WHERE fragment +
+         + args, rule text from tree, `Completer` interface. `segment` ow
+         +ns its repair loop. Pure.                                      
+      20  - `internal/content` — `Streamer` interface, repair loop, fact
+          and length checks. Pure.
+      21  - `internal/campaign` — campaign state, approval transaction.
+      22  - `internal/delivery` — audience function, `CreateRows`, claim,
+           workers, reaper, limiter, retry, `Stats()`.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ I made all the edits and did not commit. The diff is above. Only DECISIONS.md,
+  README.md and CLAUDE.md changed. I did not touch ai-sessions/.
+
+  Checks
+  - Generator now appears only in one AI-contribution line that describes the
+    correction.
+  - Every "planned" line has a step tag (approval step or frontend step). I
+    added no session numbers.
+  - Each AI-contribution section I changed has one line that names the external
+    review (B1–B8, N1–N5).
+
+  What I changed
+  1. D-06: I replaced "Seed data is static" with the relative-now() seed and the
+     25–35 day gap. I also added the safe-failure note and the 60-day
+     exception.
+  2. D-03: the schema claim now says "Not verified yet" and points to the
+     Verification log.
+  3. D-04:
+     - The UTF-16 count is written as done (content.EstimateSMS, table test), as
+       you decided.
+     - The max(name, fallback) approval check and the fallback in the estimate
+       are marked planned (approval step).
+     - I added the 3GPP TS 23.038 note as out of scope.
+  4. D-05: I added the content_source trade-off. Fact and URL blocks become
+     warnings in human mode. Variables, length, discount range and empty fields
+     still block. The approval screen is marked planned (frontend step).
+  5. D-01, D-09, D-12: SSE now uses fetch, not EventSource. It is marked planned
+     (frontend step).
+  6. D-11 and CLAUDE.md: Generator is replaced with Streamer and Completer,
+     which I checked with grep. I added "segment owns its repair loop."
+  7. D-01: I removed the self-reference "(D-01)".
+  8. README limitations: I added two lines. Only percentages are checked as
+     facts. Windows other than 30 days can give a rare false 409.
+  9. README seed:
+     - I added a "Seed data" section.
+     - The seed skips when users has rows (cmd/seed/main.go:46).
+     - make down keeps the db-data volume.
+     - On an old volume the 25–35 day gap moves.
+     - To reseed, run docker compose down -v.
+
+  Two additions you did not ask for
+  - I changed the README "D-01 … D-11" to "D-01 … D-12", because the old range
+    was stale.
+  - In D-01 Consequences I added a line on why EventSource does not work (no
+    Authorization, no POST body).
+
+  Tell me if you want me to remove either one. Tell me to commit when the diff
+  is correct. The planned message is docs: apply external review findings to 
+  decisions and readme, with no Claude attribution.
+
+✻ Cooked for 1m 52s · done 11:04 PM
+
+❯ one fix, then commit: the D-03 line starts with "Verified", says "Not         
+  verified yet" in the middle and ends with "(Accepted by the owner.)".         
+  split it: the docs rule is verified, the live api acceptance of our schema    
+  is not (see Verification log). remove "(Accepted by the owner.)".             
+  keep both of your additions.                                                  
+
+⏺ Update(DECISIONS.md)
+  ⎿  Added 2 lines, removed 1 line
+      182  - The 50% warning does not catch every semantic error (for exa
+           mple, an inverted condition at 20%). The human check of the ge
+           nerated rule text and the count is the main guard.
+      183  - Verified: structured outputs and strict tool use share one J
+           SON Schema subset. `minLength`, `maxLength`, `minimum`, `maxim
+           um`, `oneOf` and recursive schemas are not supported and retur
+           n a 400. The backend checks `days` bounds and enum membership.
+      184  - The output is a discriminated union: `kind: "rule"` or `kind
+           : "unsupported"`, using `anyOf`.
+      185 -- Verified: `anyOf` is not allowed in the same schema object a
+          -s `type` or `properties`. The `anyOf` must be in its own schem
+          -a object, for example the value of a `result` property. A root
+          --level `anyOf` is not verified in the docs. Not verified yet. 
+          -The integration test exists, but it has not run against the li
+          -ve API (see Verification log). (Accepted by the owner.)       
+      185 +- Verified: `anyOf` is not allowed in the same schema object a
+          +s `type` or `properties`. The `anyOf` must be in its own schem
+          +a object, for example the value of a `result` property. A root
+          +-level `anyOf` is not verified in the docs.                   
+      186 +- Not verified: the live API accepts our segment schema. The i
+          +ntegration test exists, but it has not run against the live AP
+          +I (see Verification log).                                     
+      187  - Verified: the output can fail to match the schema when `stop
+           _reason` is `refusal` or `max_tokens`.
+      188  - **`stop_reason` check before parsing.** Any value other than
+            `end_turn` means no parse. `refusal`: the UI shows the reason
+           . `max_tokens`: an error that does not use a repair attempt.
+      189 
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ I split the D-03 line and committed as 4dcca9d (docs: apply external review 
+  findings to decisions and readme). The working tree is clean.
+
+  - Verified: the docs rule that anyOf must sit in its own schema object. The
+    same line says a root-level anyOf is not verified in the docs.
+  - Not verified: the live API accepts our segment schema. This is now its own
+    bullet and points to the Verification log.
+  - Removed: "(Accepted by the owner.)"
+  - Kept: both of my additions, the README "D-01 … D-12" change and the
+    EventSource line in D-01.
+
+  The commit has no Claude attribution. I skipped make test and the
+  security-reviewer agent because the commit changes docs only.
+
+✻ Baked for 5s · done 11:07 PM

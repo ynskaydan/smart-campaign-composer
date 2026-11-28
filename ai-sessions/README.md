@@ -187,3 +187,24 @@ field, with validation, repair and needs_review.
 - **Mock and validator agree.** The mock read fewer brief formats than the
   validator. A reviewer with the mock would get needs_review every time.
   Both now use the same brief reader.
+
+## 06b-corrections-on-decisions.txt
+
+A docs-only session. I asked a separate Claude chat to review DECISIONS.md
+and CLAUDE.md, and I studied the decisions there. That chat is listed under
+"Other AI tools" below.
+
+- **What the review found.** A doc line claimed a test confirmed the schema,
+  but the test never ran against the live API. The "seed is static" reason
+  for a rare false 409 was out of date. The docs named a Generator
+  interface, but the code has Streamer and Completer. The fallback name
+  "Müşterimiz" forces UCS-2. fetch-based SSE loses the automatic reconnect
+  of EventSource, so the frontend must reconnect by hand.
+- **One decision I kept.** content_source is per campaign, not per field. A
+  save sends all fields, so the marketer owns all of them. I wrote the
+  trade-off into D-05.
+- **Claude Code checked the brief against the code.** My prompt said the
+  UTF-16 count was planned. Claude found it was already built and tested,
+  and asked before it wrote anything. It also asked which session builds
+  the SSE reader. I removed session numbers from the docs and used step
+  names instead, because numbers go stale.
