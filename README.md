@@ -52,6 +52,7 @@ No `.env` is necessary. Without an API key, the app will use a mock LLM. When th
   They are accepted: they are not in the app build, and the npm fix is a downgrade. `make audit` fails only on high or critical.
 - Seed phone numbers use real Turkish mobile prefixes (530–559). Turkey has no reserved fictional range, so a seed number can belong to a real person. This is accepted: no message leaves the system. Only the mock provider receives messages. Seed emails use `@example.com`.
 - Percentage and URL detection in content is heuristic. A human edit gets warnings, not blocks, for these checks (D-05).
-- Content checks only percentages as facts. Amounts in TL, deadlines and product names are not checked (D-05).
+- Content checks only percentages as facts. Amounts in TL, deadlines, product names and urgency claims are not checked (D-05).
+  Example: in `make test-api` (2026-11-28) the brief asked for a %30 cart reminder. Sonnet 5.5 wrote "Fırsat sınırlı, kaçırma." Opus 5.5 wrote "Fırsat sınırlı, kaçırma!" and "Fırsat sınırlı süreli". The brief has no time limit. Both outputs passed the validator. The marketer must check such claims before approval.
 - A segment with a window other than 30 days (for example 60) can give a rare false `409` at approval (D-06).
 - Email dedupe lowercases ASCII only (`COLLATE "C"`, D-07). Emails that differ only in non-ASCII case, for example `Ç@x.com` and `ç@x.com`, are not duplicates. The seed uses ASCII emails, so it does not hit this case.

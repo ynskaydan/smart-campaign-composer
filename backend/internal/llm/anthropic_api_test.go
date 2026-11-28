@@ -92,23 +92,30 @@ func describe(r segment.Result) string {
 	return segment.Describe(r.Rule)
 }
 
-// streamCounter records the text deltas and the stop reason of each streamed call.
+// streamCounter records the text deltas, the time to the first delta and the stop reason of each streamed call.
 type streamCounter struct {
 	inner  content.Streamer
 	deltas []int
+	firsts []time.Duration
 	texts  []string
 	stops  []string
 }
 
 func (s *streamCounter) StreamJSON(ctx context.Context, name, system, user string, schema map[string]any, effort string, onText func(string)) (string, string, string, error) {
 	n := 0
+	var first time.Duration
 	var joined strings.Builder
+	start := time.Now()
 	text, stop, refusal, err := s.inner.StreamJSON(ctx, name, system, user, schema, effort, func(d string) {
+		if n == 0 {
+			first = time.Since(start)
+		}
 		n++
 		joined.WriteString(d)
 		onText(d)
 	})
 	s.deltas = append(s.deltas, n)
+	s.firsts = append(s.firsts, first)
 	s.texts = append(s.texts, joined.String())
 	s.stops = append(s.stops, stop)
 	if err == nil && joined.String() != text {
@@ -137,7 +144,7 @@ func TestAPIContentStreamsTextDelta(t *testing.T) {
 					fields++
 				}
 			})
-			t.Logf("calls=%d deltas=%v stops=%v field events=%d time=%s", len(s.deltas), s.deltas, s.stops, fields, time.Since(start))
+			t.Logf("calls=%d deltas=%v first_delta=%v stops=%v field events=%d time=%s", len(s.deltas), s.deltas, s.firsts, s.stops, fields, time.Since(start))
 			var nr *content.ErrNeedsReview
 			switch {
 			case errors.As(err, &nr):
@@ -146,7 +153,12 @@ func TestAPIContentStreamsTextDelta(t *testing.T) {
 				// A 400 about the schema shows here with the API message.
 				t.Fatalf("Generate: %v", err)
 			default:
-				t.Logf("content: %+v", res.Content)
+				c := res.Content
+				discount := "nil"
+				if c.DiscountPercent != nil {
+					discount = fmt.Sprint(*c.DiscountPercent)
+				}
+				t.Logf("discount_percent=%s\nsms: %s\nsubject: %s\nbody:\n%s", discount, c.SMSText, c.EmailSubject, c.EmailBody)
 			}
 			if len(s.deltas) == 0 || s.deltas[0] < 2 {
 				t.Fatalf("first call had %v text deltas, want more than 1", s.deltas)
