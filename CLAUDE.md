@@ -7,8 +7,8 @@ Read the related D-xx entry before you change a design. Do not change a decision
 
 - `docker compose up` — full stack: db, migrate, seed, api, worker, mock provider, frontend. No `.env` needed.
 - `make test` — Go tests (unit + PostgreSQL, `campaign_test` database) and frontend tests (Vitest). Runs inside Docker. Mock LLM. No API key.
+- `make test-api` — real Claude API tests only. Build tag `apitest`. Needs `ANTHROPIC_API_KEY` in your shell. Spends tokens. Last pass: 2026-11-28, Sonnet 5.5 and Opus 5.5.
 - `make test-race` — `go test -race` on `internal/delivery` and `tests/integration`. Debian image, `CGO_ENABLED=1`. Not part of `make test`. Run it before a commit that changes the worker.
-- `make test-api` — real Claude API tests only. Build tag `apitest`. Needs `ANTHROPIC_API_KEY` in your shell. Spends tokens. The schema check and the `text_delta` stream test have not run yet (billing).
 - `make generate` — run `sqlc generate` (Docker).
 - `make migrate` — run app goose migrations through the `migrate` compose service.
 - `make lint` — `golangci-lint` (config `backend/.golangci.yml`) and `vue-tsc`. CI runs it. A `//nolint` needs a reason.

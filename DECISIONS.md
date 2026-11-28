@@ -187,7 +187,7 @@ Call mechanism:
 - Verified: structured outputs and strict tool use share one JSON Schema subset. `minLength`, `maxLength`, `minimum`, `maximum`, `oneOf` and recursive schemas are not supported and return a 400. The backend checks `days` bounds and enum membership.
 - The output is a discriminated union: `kind: "rule"` or `kind: "unsupported"`, using `anyOf`.
 - Verified: `anyOf` is not allowed in the same schema object as `type` or `properties`. The `anyOf` must be in its own schema object, for example the value of a `result` property. A root-level `anyOf` is not verified in the docs.
-- Not verified: the live API accepts our segment schema. The integration test exists, but it has not run against the live API (see Verification log).
+- Verified: the live API accepts our segment schema on Sonnet 5.5 and Opus 5.5. Owner run of `make test-api`, 2026-11-28 (see Verification log).
 - Verified: the output can fail to match the schema when `stop_reason` is `refusal` or `max_tokens`.
 - **`stop_reason` check before parsing.** Any value other than `end_turn` means no parse. `refusal`: the UI shows the reason. `max_tokens`: an error that does not use a repair attempt.
 
@@ -203,7 +203,7 @@ Call mechanism:
 - **Missed in review, found in verification.** AI did not see during the review that current models reject a forced `tool_choice` (400). AI listed M1, M2 and M3. The owner chose M3.
 - The owner chose effort `medium` for the segment call.
 - AI proposed the `kind` discriminator and the `stop_reason` check. The owner accepted both, chose `anyOf`, and defined the handling of `refusal` and `max_tokens`.
-- External review (claude.ai chat, findings B1–B8, N1–N5) found that the claim "an integration test confirms the schema" was not true. The owner changed it to "not verified".
+- External review (claude.ai chat, findings B1–B8, N1–N5) found that the claim "an integration test confirms the schema" was not true. The owner changed it to "not verified". The owner run of `make test-api` on 2026-11-28 verified it.
 
 ---
 
@@ -322,7 +322,7 @@ The LLM can change facts (discount value), invent URLs, or use unknown variables
 ### Consequences
 - The fact check depends on regex patterns for Turkish number formats. These need table-driven tests.
 - Strict schemas cannot enforce the 160 or 80 character limits (`maxLength` is not supported). The backend validator is the only length check.
-- Verified: structured outputs "stream like normal responses" (docs, "Feature compatibility"). The docs do not say directly that the JSON arrives as `text_delta`. This follows from the output being a normal text block. The integration test confirms it.
+- Verified: structured outputs "stream like normal responses" (docs, "Feature compatibility"). The docs do not say directly that the JSON arrives as `text_delta`. This follows from the output being a normal text block. `TestAPIContentStreamsTextDelta` confirmed it on Sonnet 5.5 and Opus 5.5 (2026-11-28, see Verification log).
 - Thinking stays on (adaptive) on both models. Effort controls its depth. The measured latency per model goes into README.
 - With thinking on, the stream can contain `thinking` blocks before the text block. The partial parser reads only the text block.
 - `refusal` or `max_tokens` can produce output that does not match the schema. The backend checks `stop_reason` first, with the same rules as D-03.
@@ -768,13 +768,13 @@ Auth: one user with a simple token (D-12). Cost limit per token.
 | Some current models reject a forced `tool_choice`. | **True.** Claude Fable 5.2, Mythos 5.2, Opus 5.5, Sonnet 5.5, Fable 5.1, Mythos 5.1 return 400. | Same page |
 | `anthropic-sdk-go` supports strict tool schemas. | **True.** `ToolParam.Strict param.Opt[bool]`. | SDK source `message.go`, v2.9.0 and v2.15.0 |
 | Structured outputs work on Sonnet 5.5 and Opus 5.5. | **True.** Both are in the page's `supportedModels`. | platform.claude.com, "Structured outputs" |
-| Structured outputs work with streaming. | **True.** "Stream structured outputs like normal responses." That JSON arrives as `text_delta` is an inference from the text block type, not a stated fact. | "Structured outputs" → "Feature compatibility" |
+| Structured outputs work with streaming. | **True.** "Stream structured outputs like normal responses." The docs do not state that JSON arrives as `text_delta`. The live test confirmed it (2026-11-28, row below). | "Structured outputs" → "Feature compatibility" |
 | Output can fail the schema. | **True** for `stop_reason` `refusal` and `max_tokens`. | "Structured outputs" → "Invalid outputs" |
 | Schema subset limits apply to structured outputs. | **True.** "Both JSON outputs and strict tool use share these limitations." | "Structured outputs" → "JSON Schema limitations" |
 | Thinking can be disabled on Sonnet 5.5 / Opus 5.5. | **No** with `type: "disabled"` (400 on both). Sonnet 5.5: `between_tools` turns off up-front thinking at effort `high` or below. Opus 5.5: always on. `low` effort is supported on both. | "Thinking troubleshooting"; "Effort" |
 | Go SDK has the structured-output types. | **True.** `OutputConfigParam.Format JSONOutputFormatParam{Schema map[string]any}`. | SDK source `message.go`, v2.15.0 |
-| Segment schema (`anyOf` inside `result`) is accepted by the live API. | **Not verified yet.** Not yet run against the live API (billing). All 4 calls of `make test-api` returned 400 "credit balance too low". Billing runs before request validation, so the schema was not checked. Auth header accepted. | `make test-api`, owner run, 2026-11-27 |
-| The live API accepts the key sent as `Authorization: Bearer`. | **True.** No 401. The 400 was a billing error, which comes after authentication. | Same run |
+| Segment schema (`anyOf` inside `result`) is accepted by the live API. | **True.** Sonnet 5.5 and Opus 5.5. 4 cases, 1 call each, no repair. Case brief: `kind=rule`, both models gave the same rule text. Birthday brief: `kind=unsupported`. Time per case: Sonnet 2.80 s and 1.93 s, Opus 1.54 s and 1.62 s. (The 2026-11-27 run returned 400 "credit balance too low" and did not check the schema.) | `TestAPISegmentSchemaAccepted`, `make test-api`, owner run, 2026-11-28 |
+| The live API accepts the key sent as `Authorization: Bearer`. | **True.** No 401 on 2026-11-27 (billing 400 comes after authentication). All calls succeeded on 2026-11-28. | `make test-api`, owner runs, 2026-11-27 and 2026-11-28 |
 | `NewClient` reads environment variables. | **True.** `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_PROFILE`, `ANTHROPIC_BASE_URL`. `option.WithoutEnvironmentDefaults()` turns this off. | SDK source v2.9.0, `client.go` and `option/requestoption.go` |
 | SDK v2.9.0 sends the API key as `Authorization: Bearer`. | **True.** `option.WithAPIKey` sets the `authorization` header. | SDK source v2.9.0, `option/requestoption.go`; unit test with a fake server |
 | `OutputConfigParam{Effort, Format}`, `JSONOutputFormatParam{Schema, Type}`, `StopReasonRefusal` and `RefusalStopDetails` exist from v2.0.0 to v2.15.0 and in v1.84.0. | **True.** `OutputConfigParam` is identical in v2.9.0 and v2.15.0. | Module zips from proxy.golang.org, `message.go` |
@@ -785,7 +785,7 @@ Auth: one user with a simple token (D-12). Cost limit per token.
 | SDK v2.9.0 has a streaming Messages call. | **True.** `Messages.NewStreaming` returns `*ssestream.Stream[MessageStreamEventUnion]`. An SSE `error` event ends the stream with an error. | SDK source v2.9.0, `message.go`, `packages/ssestream/ssestream.go` |
 | The stream gives the stop reason and the refusal explanation. | **True.** `message_delta` has `delta.stop_reason` and `delta.stop_details.explanation` (`MessageStreamEventUnionDelta`). | SDK source v2.9.0, `message.go` |
 | The SDK has a partial JSON parser that the app can use. | **No.** Nothing exported for text deltas. | SDK source v2.9.0 |
-| Content schema accepted and structured output streams as `text_delta`. | **Not verified yet.** `TestAPIContentStreamsTextDelta` exists. It needs an owner run of `make test-api`. | `internal/llm/anthropic_api_test.go` |
+| Content schema accepted and structured output streams as `text_delta`. | **True.** 1 call per model, `stop_reason` `end_turn`, joined deltas decode. Sonnet 5.5: 62 deltas, 57 field events, 4.01 s total. Opus 5.5: 52 deltas, 48 field events, 6.68 s total. Time to first delta and `discount_percent` were not logged in this run (the log printed a pointer). The test now logs both. | `TestAPIContentStreamsTextDelta`, `make test-api`, owner run, 2026-11-28 |
 | `golang.org/x/text` for NFKC. | Already in the module graph (indirect via pgx) at v0.41.0, released 2026-08-11. Latest v0.44.0, released 2026-11-09. Maintained by the Go team. Now direct, same version. Owner approved. | proxy.golang.org `.info`, `go list -m -versions` |
 | `pg_try_advisory_lock(int, int)` in `pg_locks`. | **True.** `classid` is the first int, `objid` the second, `objsubid` is 2. A second session cannot take the lock. The lock is free after the first session closes. PostgreSQL 18.7. | `TestTryLockIsExclusiveAndMapsToPgLocks` |
 | `sqlc` knows the `pg_locks` view. | **No.** `relation "pg_locks" does not exist`. The claim calls the SQL function `holds_advisory_lock` (migration `20261129100000`). | `make generate` |
