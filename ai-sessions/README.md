@@ -375,3 +375,27 @@ My decisions:
 - After the fixes, I asked for a second review of the diff only. It
   found one new issue that the cleanup made: an exported, mutable
   channel list. I asked to fix it and two small frontend nits.
+
+## 11-readme-and-docs.txt
+
+I asked for a README rewrite and a sweep of the "planned" lines in
+DECISIONS.md. Plan mode, docs only.
+
+My decisions:
+- I ran make test-api with my own key and gave Claude the output. Claude
+  did not get the key.
+- Claude must not edit docs/requirements-audit.md. It is a dated record.
+- make test-race stays manual. The README says so. No CI change.
+- I added the cold start text and asked to name GO-2026-6975 in the
+  known limitations.
+- Opus needed one repair attempt in the latency run. I asked to record
+  that the repair loop recovered, with no investigation.
+
+What Claude caught in its own text: a wrong description of Q2 and Q3
+(it checked D-02 and fixed it), a reason for the reap limitation that I
+never gave, and a wrong latency comparison.
+
+Every README command ran and exited 0. My .env turned off the mock LLM,
+so Claude checked the mock claims in a copy of the repo without .env.
+It did not read my .env.
+

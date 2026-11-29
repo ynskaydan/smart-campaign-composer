@@ -189,5 +189,6 @@ Out of scope (D-12 and "Out of scope" in `DECISIONS.md`). Each one is outside th
 ## Docs
 
 - `docs/case.md`: case brief (Turkish).
+- `docs/requirement-audit.md`: requirements audit by claude code agent.
 - `DECISIONS.md`: design decisions D-01 … D-12, out of scope, verification log.
 - `CLAUDE.md`: rules for AI-assisted work in this repo.
