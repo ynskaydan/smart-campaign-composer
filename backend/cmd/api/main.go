@@ -74,6 +74,23 @@ func run() error {
 	}
 	campaigns := &campaign.Service{DB: pool, Tx: pool, LLM: streamer, Now: time.Now}
 
+	// One snapshot per campaign per tick goes to all SSE clients (D-09).
+	live := httpapi.NewBroadcaster(func(ctx context.Context, id int64) (httpapi.Snapshot, error) {
+		v, err := campaigns.Get(ctx, id)
+		if err != nil {
+			return httpapi.Snapshot{}, err
+		}
+		counts, err := delivery.Stats(ctx, pool, id)
+		if err != nil {
+			return httpapi.Snapshot{}, err
+		}
+		return httpapi.NewSnapshot(id, v.Status, counts, time.Now()), nil
+	}, time.Second)
+	liveCtx, stopLive := context.WithCancel(ctx)
+	defer stopLive()
+	liveDone := make(chan struct{})
+	go func() { defer close(liveDone); live.Run(liveCtx) }()
+
 	router := httpapi.NewRouter(httpapi.Deps{
 		Token:   cfg.AppToken,
 		MockLLM: cfg.MockLLM(),
@@ -85,6 +102,7 @@ func run() error {
 		},
 		Ping:      pool.Ping,
 		Campaigns: campaigns,
+		Live:      live,
 		Metrics:   metrics.New().Handler(),
 	})
 
@@ -109,6 +127,9 @@ func run() error {
 	case <-ctx.Done():
 	}
 	slog.Info("api: shutting down")
+	// Stop the live broadcaster first. It closes the SSE streams, so Shutdown does not wait for them.
+	stopLive()
+	<-liveDone
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
