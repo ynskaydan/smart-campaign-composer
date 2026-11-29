@@ -11,7 +11,7 @@ const steps = ['Brief', 'Kitle', 'İçerik', 'Onay', 'Canlı izleme']
       :class="{ current: i === current, done: i < current }"
       :aria-current="i === current ? 'step' : undefined"
     >
-      {{ i + 1 }}. {{ s }}
+      {{ i + 1 }}.{{ ' ' }}<span class="label">{{ s }}</span>
     </li>
   </ol>
 </template>

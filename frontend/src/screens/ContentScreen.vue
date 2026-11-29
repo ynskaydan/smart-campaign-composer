@@ -249,7 +249,7 @@ const previewContent = computed<Content>(() => ({ ...form }))
           <label for="discount">İndirim oranı (%)</label>
           <input
             id="discount" v-model.number="form.discount_percent" type="number" min="0" max="100" step="1"
-            style="width: 7rem" :readonly="streaming" :class="{ invalid: forField('discount_percent').some((i) => i.severity === 'block') }"
+            style="width: 7rem" :readonly="streaming" :placeholder="streaming ? '…' : ''" :class="{ invalid: forField('discount_percent').some((i) => i.severity === 'block') }"
           >
           <IssueList :issues="forField('discount_percent')" :discount="form.discount_percent" />
         </div>
@@ -276,7 +276,7 @@ const previewContent = computed<Content>(() => ({ ...form }))
         </div>
       </form>
 
-      <div class="card">
+      <div class="card preview-card">
         <MessagePreview :content="previewContent" :estimate="dirty ? undefined : campaign.sms_estimate" />
       </div>
     </div>

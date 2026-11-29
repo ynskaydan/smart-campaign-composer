@@ -32,6 +32,8 @@ describe('ApproveScreen', () => {
     const w = mount(ApproveScreen, { props: { id: 7 } })
     await flushPromises()
     expect(w.text()).toContain('bağlantı, alan adı') // the warning of the human edit is listed
+    // The irreversible step is named next to the button, not only in the subtitle.
+    expect(w.get('[data-testid=irreversible]').text()).toContain('Onaydan sonra içerik değişmez')
     await w.get('[data-testid=approve]').trigger('click')
     await flushPromises()
     expect(calls.find((c) => c.key.endsWith('/approve'))?.body).toEqual({ version: 3, expected_sms: 12, expected_email: 34 })

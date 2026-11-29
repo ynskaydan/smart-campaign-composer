@@ -75,6 +75,9 @@ describe('ContentScreen', () => {
     const w = mount(ContentScreen, { props: { id: 7 } })
     await flushPromises()
     await vi.waitFor(() => expect(w.text()).toContain('İçerik üretilirken onay kapalı.'))
+    // The empty discount field says that a value is coming.
+    expect(w.get('#discount').attributes('placeholder')).toBe('…')
+    expect(w.get('#sms').attributes('readonly')).toBeDefined()
     expect(w.text()).not.toContain('Önce düzenlemeyi kaydedin.')
     w.unmount()
   })

@@ -157,6 +157,9 @@ async function approve() {
 
     <div class="card"><MessagePreview :content="content" :estimate="campaign.sms_estimate" /></div>
 
+    <p class="notice info" role="note" data-testid="irreversible">
+      Onaydan sonra içerik değişmez. Yalnızca kampanya iptal edilebilir.
+    </p>
     <div class="actions">
       <button class="btn" type="button" :disabled="busy" @click="go({ name: 'content', id: campaign.id })">İçeriğe dön</button>
       <button class="btn primary" type="button" :disabled="!canApprove" data-testid="approve" @click="approve">
