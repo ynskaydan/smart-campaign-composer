@@ -399,3 +399,31 @@ Every README command ran and exited 0. My .env turned off the mock LLM,
 so Claude checked the mock claims in a copy of the repo without .env.
 It did not read my .env.
 
+
+## 12-ui-audit-and-fix.txt
+
+I asked Claude to run the full flow in a browser with the mock LLM, take a
+screenshot of each step and list clarity problems only. No redesign, no new
+dependencies, no fixes yet. Then I chose what to fix.
+
+My decisions:
+- The audit found 9 problems, ordered by impact. I fixed 1-6 and 8 first and
+  skipped 7 and 9. Later I changed my mind, because both were small, and
+  Claude fixed them too.
+- After approval the app now goes straight to the live dashboard. I did not
+  want the approval warnings to be lost, so they go through the draft store
+  and the live screen shows them once.
+- The connection pill only says "Bağlantı: ..." and I asked for no channel
+  split on the dashboard.
+- Repair codes are mapped to Turkish text. I kept the mock marker visible.
+
+What Claude caught or got wrong:
+- A new test found a bug in its own change: Vue removed a space, so the step
+  bar read "1.Brief". It fixed the template.
+- A new live-screen test failed because its stream closed. The cause was the
+  test, not the code. An old test pinned the old label, and Claude updated it
+  and said why.
+- The reviewer gave 0 BLOCK and 2 low WARN. Both were fixed: an unknown field
+  name could print "undefined", and approval warnings could show again on a
+  later visit.
+
