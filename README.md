@@ -61,7 +61,7 @@ docker compose up
 | `make up` | `docker compose up --build` |
 | `make down` | Stop the stack |
 | `make test` | Go and frontend tests, in Docker. Mock LLM. No API key |
-| `make test-race` | `go test -race` on `internal/delivery`, `internal/httpapi` and `tests/integration`. Not part of `make test`. Not in CI. Run it before a commit that changes the worker |
+| `make test-race` | `go test -race` on `internal/delivery`, `internal/httpapi` and `tests/integration`. Not part of `make test`. CI runs it as a separate job. Run it before a commit that changes the worker |
 | `make test-api` | Real Claude API tests. Needs `ANTHROPIC_API_KEY` in your shell. Spends tokens |
 | `make measure` | Throughput of one channel against the mock provider (pool 32 and 128). It only logs |
 | `make lint` | golangci-lint (Go), vue-tsc and vite build (frontend), in Docker. CI runs it |
@@ -71,7 +71,7 @@ docker compose up
 | `make secrets` | Secret scan of the git history (gitleaks) |
 | `make audit` | npm audit, fails on high or critical |
 
-CI (`.github/workflows/test.yml`) runs `make lint`, `make test`, `make vuln`, `make secrets` and `make audit`.
+CI (`.github/workflows/test.yml`) has two jobs. The `test` job checks that no existing migration changed (on push and on pull request), then runs `make lint`, `make test`, a check that `make generate` leaves `internal/store` unchanged, `make vuln`, `make secrets` and `make audit`. The `race` job runs `make test-race`. A new push to the same ref cancels the older run.
 
 ## Mock LLM triggers
 
@@ -184,7 +184,6 @@ Out of scope (D-12 and "Out of scope" in `DECISIONS.md`). Each one is outside th
 - Nothing limits how often the reaper can release one row. A row whose result write always fails loops. The idempotency key stops a duplicate delivery (D-02).
 - A cancel does not stop messages already in flight (D-06).
 - Email dedupe lowercases ASCII only (`COLLATE "C"`, D-07). Emails that differ only in non-ASCII case, for example `Ç@x.com` and `ç@x.com`, are not duplicates. The seed uses ASCII emails.
-- `make test-race` is manual. CI does not run it.
 
 ## Docs
 
