@@ -35,7 +35,7 @@ The compose service `mockprovider` plays the SMS and email provider (D-07). It h
 - Seeded faults (D-09): `503`, `429` with `Retry-After`, delays, and lost responses (the message is stored, the answer is dropped). The same seed gives the same faults.
 - Env (compose defaults in brackets): `MOCK_SEED` (1), `MOCK_RATE_5XX` (0.05), `MOCK_RATE_429` (0.002), `MOCK_RATE_LOST` (0.01), `MOCK_DELAY_MIN` (50ms), `MOCK_DELAY_MAX` (300ms), `MOCK_RETRY_AFTER` (1s). Set them in your shell before `docker compose up`.
 - Proof of no double send: `docker compose exec mockprovider wget -qO- localhost:8081/v1/stats`. `unique_keys` must equal the number of `sent` rows. `replays` counts retries that the key stopped.
-- Live dashboard data: `GET /api/campaigns/{id}/stream` (server-sent events, bearer token). The page that shows it is a frontend step.
+- Live dashboard data: `GET /api/campaigns/{id}/stream` (server-sent events, bearer token). The dashboard screen shows it. The frontend reads it with `fetch` and reconnects by hand.
 
 ## Throughput
 
@@ -55,7 +55,7 @@ Measured with `make measure` on 2026-11-29. Mock provider with a fixed 1 s delay
 | Command | What it does |
 |---|---|
 | `make test` | Go and frontend tests, in Docker |
-| `make lint` | golangci-lint (Go) and vue-tsc (frontend), in Docker |
+| `make lint` | golangci-lint (Go), vue-tsc and vite build (frontend), in Docker |
 | `make measure` | Throughput of one channel against the mock provider (pool 32 and 128). It only logs |
 | `make test-api` | Real Claude API tests. Needs `ANTHROPIC_API_KEY` in your shell. Spends tokens |
 | `make vuln` | Go vulnerability check (govulncheck) |
@@ -75,6 +75,7 @@ Measured with `make measure` on 2026-11-29. Mock provider with a fixed 1 s delay
 - `npm audit` reports 5 moderate findings in dev/test dependencies only (`@vue/test-utils` → js-beautify → editorconfig → glob GHSA-3g3m-2fjr-6pw4, minimatch GHSA-g3hv-75wg-m249).
   They are accepted: they are not in the app build, and the npm fix is a downgrade. `make audit` fails only on high or critical.
 - Seed phone numbers use real Turkish mobile prefixes (530–559). Turkey has no reserved fictional range, so a seed number can belong to a real person. This is accepted: no message leaves the system. Only the mock provider receives messages. Seed emails use `@example.com`.
+- The frontend runs on the Vite dev server, not on a static build (D-09). It is not for production. A static build needs an nginx config for SSE.
 - Percentage and URL detection in content is heuristic. A human edit gets warnings, not blocks, for these checks (D-05).
 - Content checks only percentages as facts. Amounts in TL, deadlines, product names and urgency claims are not checked (D-05).
   Example: in `make test-api` (2026-11-28) the brief asked for a %30 cart reminder. Sonnet 5.5 wrote "Fırsat sınırlı, kaçırma." Opus 5.5 wrote "Fırsat sınırlı, kaçırma!" and "Fırsat sınırlı süreli". The brief has no time limit. Both outputs passed the validator. The marketer must check such claims before approval.

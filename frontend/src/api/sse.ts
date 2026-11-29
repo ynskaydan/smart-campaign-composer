@@ -61,5 +61,7 @@ export async function* readEvents(res: Response, signal?: AbortSignal): AsyncGen
     }
   } finally {
     signal?.removeEventListener('abort', onAbort)
+    // A consumer that throws or stops early must not leave the HTTP stream open.
+    await reader.cancel().catch(() => {})
   }
 }

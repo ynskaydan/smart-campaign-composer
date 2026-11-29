@@ -1,8 +1,199 @@
 <script setup lang="ts">
-defineProps<{ id: number }>()
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { api, ApiError } from '@/api/client'
+import { watchStats, type StreamState } from '@/api/stats'
+import type { Campaign, Snapshot } from '@/api/types'
+import { campaignStatusLabel, deliveryStatuses, errorText, statusHint, statusLabel } from '@/lib/messages'
+import { go } from '@/lib/route'
+
+const props = defineProps<{ id: number }>()
+const fmt = new Intl.NumberFormat('tr-TR')
+const TERMINAL = ['sent', 'failed', 'skipped', 'cancelled'] as const
+
+const campaign = ref<Campaign | null>(null)
+const snap = ref<Snapshot | null>(null)
+const state = ref<StreamState>('connecting')
+const error = ref('')
+const failed = ref(false) // the campaign could not be loaded
+const confirming = ref(false)
+const cancelling = ref(false)
+const now = ref(Date.now())
+const receivedAt = ref(0) // local time of the last snapshot
+const samples = ref<{ t: number; done: number }[]>([]) // for the rate
+let ctrl: AbortController | null = null
+let timer: ReturnType<typeof setInterval> | null = null
+
+onMounted(async () => {
+  ctrl = new AbortController()
+  timer = setInterval(() => { now.value = Date.now() }, 1000)
+  try {
+    const c = await api.getCampaign(props.id, ctrl.signal)
+    if (c.status === 'draft' || c.status === 'needs_review') {
+      go({ name: 'content', id: c.id }) // nothing was sent. There is nothing to watch.
+      return
+    }
+    campaign.value = c
+  } catch (e) {
+    if (e instanceof DOMException && e.name === 'AbortError') return
+    error.value = errorText(e)
+    failed.value = true
+    return
+  }
+  void watchStats(props.id, { snapshot: onSnapshot, state: (s) => { state.value = s } }, ctrl.signal)
+})
+
+onBeforeUnmount(() => {
+  ctrl?.abort()
+  if (timer) clearInterval(timer)
+})
+
+function terminalCount(s: Snapshot): number {
+  return TERMINAL.reduce((n, k) => n + (s.counts[k] ?? 0), 0)
+}
+
+function onSnapshot(s: Snapshot) {
+  snap.value = s
+  receivedAt.value = Date.now()
+  const t = Date.now()
+  // The rate counts rows that the provider handled. A cancel ends many rows at once. It is not a send rate.
+  const handled = (s.counts.sent ?? 0) + (s.counts.failed ?? 0) + (s.counts.skipped ?? 0)
+  samples.value = [...samples.value, { t, done: handled }].filter((x) => t - x.t <= 10000)
+}
+
+const total = computed(() => snap.value?.total ?? 0)
+const done = computed(() => (snap.value ? terminalCount(snap.value) : 0))
+const percent = computed(() => (total.value > 0 ? Math.floor((done.value / total.value) * 100) : 0))
+const finished = computed(() => !!snap.value && total.value > 0 && done.value === total.value)
+// A cancel that the api confirmed wins over an older snapshot. Cancel is final.
+const hasFailures = computed(() => (snap.value?.counts.failed ?? 0) > 0)
+const campaignStatus = computed(() =>
+  campaign.value?.status === 'cancelled' ? 'cancelled' : (snap.value?.campaign_status ?? campaign.value?.status ?? ''))
+const cancelled = computed(() => campaignStatus.value === 'cancelled')
+// Rows per second over the last seconds. It shows only while the campaign runs.
+const rate = computed(() => {
+  const a = samples.value[0]
+  const b = samples.value[samples.value.length - 1]
+  if (!a || !b || b.t - a.t < 2000 || finished.value || cancelled.value) return null
+  return Math.max(0, (b.done - a.done) / ((b.t - a.t) / 1000))
+})
+const ageSeconds = computed(() => (receivedAt.value ? Math.max(0, Math.floor((now.value - receivedAt.value) / 1000)) : 0))
+// A snapshot comes every second. A silent stream can mean a buffering proxy (D-09).
+const slow = computed(() => state.value === 'live' && ageSeconds.value >= 5)
+const canCancel = computed(() => campaignStatus.value === 'approved' && !finished.value && !cancelling.value)
+
+async function cancel() {
+  if (!campaign.value) return
+  cancelling.value = true
+  error.value = ''
+  try {
+    const res = await api.cancel(campaign.value.id, campaign.value.version)
+    campaign.value = res.campaign
+    confirming.value = false
+  } catch (e) {
+    error.value = errorText(e)
+    // The version can be stale. Read the campaign again, so a second try works.
+    if (e instanceof ApiError && e.code === 'version_conflict') {
+      try { campaign.value = await api.getCampaign(props.id) } catch { /* the notice stays */ }
+    }
+    confirming.value = false
+  } finally {
+    cancelling.value = false
+  }
+}
+
+const stateText = computed(() => {
+  switch (state.value) {
+    case 'live': return slow.value ? 'Veri gecikti' : 'Canlı'
+    case 'reconnecting': return 'Yeniden bağlanıyor…'
+    case 'connecting': return 'Bağlanıyor…'
+    default: return 'Bağlantı kapalı'
+  }
+})
+const stateClass = computed(() => (state.value === 'live' && !slow.value ? 'ok' : state.value === 'stopped' ? 'block' : 'warning'))
 </script>
 
 <template>
   <h1>Canlı izleme</h1>
-  <p class="muted">Kampanya #{{ id }}. Bu ekran bir sonraki adımda yapılır.</p>
+  <p class="muted">Gönderim durumu her saniye güncellenir.</p>
+
+  <div v-if="failed" class="notice block" role="alert">{{ error }}</div>
+  <div v-else-if="!campaign" class="card"><span class="spinner" aria-hidden="true" />Yükleniyor…</div>
+
+  <template v-else>
+    <div class="card">
+      <div class="live-head">
+        <div>
+          <h2>Kampanya #{{ campaign.id }}</h2>
+          <p class="small muted" data-testid="rule-text">{{ campaign.rule_text }}</p>
+        </div>
+        <div class="live-meta">
+          <span class="pill" :class="stateClass" data-testid="stream-state" role="status">{{ stateText }}</span>
+          <span class="pill" :class="cancelled ? 'block' : finished ? (hasFailures ? 'warning' : 'ok') : 'info'" data-testid="campaign-status">
+            {{ finished && !cancelled ? (hasFailures ? 'Tamamlandı, hatalarla' : 'Tamamlandı') : campaignStatusLabel[campaignStatus] ?? campaignStatus }}
+          </span>
+        </div>
+      </div>
+
+      <div v-if="!snap" class="muted"><span class="spinner" aria-hidden="true" />İlk veri bekleniyor…</div>
+      <template v-else>
+        <div
+          class="bar" role="progressbar" :aria-valuenow="percent" aria-valuemin="0" aria-valuemax="100"
+          :aria-label="`Tamamlanan: ${done} / ${total}`"
+        >
+          <div class="bar-fill" :style="{ width: percent + '%' }" />
+        </div>
+        <p class="small" aria-live="off">
+          <strong data-testid="progress">{{ fmt.format(done) }} / {{ fmt.format(total) }}</strong>
+          tamamlandı (%{{ percent }})
+          <span v-if="rate !== null" class="muted"> · yaklaşık {{ fmt.format(Math.round(rate)) }} mesaj/sn</span>
+        </p>
+      </template>
+      <p v-if="state === 'live' && slow && snap" class="notice warning" role="status">
+        {{ ageSeconds }} sn'dir yeni veri gelmedi. Bağlantı yavaş olabilir.
+      </p>
+      <p v-if="state === 'reconnecting'" class="notice warning" role="status">
+        Canlı bağlantı kesildi.{{ snap ? ' Son bilinen durum gösteriliyor.' : '' }} Otomatik yeniden bağlanılıyor.
+      </p>
+      <p v-if="state === 'stopped'" class="notice block" role="alert">
+        Canlı bağlantı kapandı. Durum güncellenmiyor. Sayfayı yenileyin.
+      </p>
+    </div>
+
+    <div v-if="snap" class="stat-grid">
+      <div v-for="k in deliveryStatuses" :key="k" class="count" :class="`st-${k}`">
+        <div class="of">{{ statusLabel[k] }}</div>
+        <div class="num" :data-testid="`n-${k}`">{{ fmt.format(snap.counts[k] ?? 0) }}</div>
+        <div class="of">{{ statusHint[k] }}</div>
+      </div>
+    </div>
+
+    <div v-if="error" class="notice block" role="alert">{{ error }}</div>
+
+    <div class="card">
+      <h2>İptal</h2>
+      <p v-if="cancelled" class="muted">
+        Kampanya iptal edildi. Gönderilmemiş mesajlar iptal edildi. Sağlayıcıya çıkmış mesajlar tamamlanır.
+      </p>
+      <template v-else>
+        <p class="muted">
+          İptal, sırada bekleyen mesajları durdurur. Sağlayıcıya çıkmış mesajlar tamamlanır. İşlem geri alınamaz.
+        </p>
+        <div v-if="!confirming" class="actions" style="margin-top: 0">
+          <button class="btn" type="button" :disabled="!canCancel" data-testid="cancel" @click="confirming = true">
+            Kampanyayı iptal et
+          </button>
+        </div>
+        <div v-else class="actions" style="margin-top: 0" role="group" aria-label="İptal onayı">
+          <button class="btn danger" type="button" :disabled="cancelling" data-testid="cancel-confirm" @click="cancel">
+            <span v-if="cancelling" class="spinner" aria-hidden="true" />Evet, iptal et
+          </button>
+          <button class="btn" type="button" :disabled="cancelling" @click="confirming = false">Vazgeç</button>
+        </div>
+      </template>
+    </div>
+
+    <div class="actions">
+      <button class="btn" type="button" @click="go({ name: 'brief' })">Yeni kampanya</button>
+    </div>
+  </template>
 </template>

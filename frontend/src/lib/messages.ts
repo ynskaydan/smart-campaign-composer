@@ -79,3 +79,30 @@ export function ruleErrors(e: unknown): string[] {
   if (!(e instanceof ApiError) || e.code !== 'invalid_rule' || !Array.isArray(e.body.errors)) return []
   return (e.body.errors as { field: string; message: string }[]).map((x) => `${x.field}: ${x.message}`)
 }
+
+export const deliveryStatuses = ['pending', 'in_flight', 'retry_scheduled', 'sent', 'failed', 'skipped', 'cancelled'] as const
+export type DeliveryStatus = (typeof deliveryStatuses)[number]
+
+export const statusLabel: Record<DeliveryStatus, string> = {
+  pending: 'Bekliyor',
+  in_flight: 'Gönderiliyor',
+  retry_scheduled: 'Yeniden denenecek',
+  sent: 'Gönderildi',
+  failed: 'Başarısız',
+  skipped: 'Atlandı',
+  cancelled: 'İptal edildi',
+}
+
+export const statusHint: Record<DeliveryStatus, string> = {
+  pending: 'Sırada bekleyen mesajlar.',
+  in_flight: 'Şu an sağlayıcıya gönderilen mesajlar.',
+  retry_scheduled: 'Geçici hata aldı. Yeni deneme zamanı bekleniyor.',
+  sent: 'Sağlayıcı kabul etti.',
+  failed: 'Kalıcı hata veya süre doldu.',
+  skipped: 'Gönderim anında izin kalmadığı için atlandı.',
+  cancelled: 'İptal nedeniyle gönderilmedi.',
+}
+
+export const campaignStatusLabel: Record<string, string> = {
+  draft: 'Taslak', needs_review: 'İnceleme gerekli', approved: 'Onaylandı', cancelled: 'İptal edildi',
+}

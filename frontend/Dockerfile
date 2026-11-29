@@ -7,7 +7,7 @@ COPY --chown=node:node package.json package-lock.json ./
 RUN npm ci --no-fund --no-audit
 COPY --chown=node:node . .
 
-# Dev server. Static build vs dev server is decided when SSE comes (D-09).
+# Dev server. Decided in D-09: it stays. Both SSE streams pass through its proxy.
 FROM deps AS dev
 EXPOSE 5173
 CMD ["npm", "run", "dev", "--", "--host", "0.0.0.0", "--port", "5173"]

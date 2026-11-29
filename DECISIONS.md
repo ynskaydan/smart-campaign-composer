@@ -34,7 +34,7 @@ The worker, rate limiter and live dashboard need concurrency and streaming.
 - `ANTHROPIC_MODEL` is checked against an allowlist: `claude-sonnet-5-5`, `claude-opus-5-5`. Any other value fails at startup.
 - Frontend: Vue 3 + Vite + TypeScript + Pinia. Tests: Vitest.
 - npm dependencies are resolved with a 14-day cooldown (`npm install --before=<date>`). `package-lock.json` pins them.
-- Live updates: SSE. The frontend reads it with `fetch` and a stream reader, not `EventSource`. Done for the content stream. Planned for the dashboard stream.
+- Live updates: SSE. The frontend reads it with `fetch` and a stream reader, not `EventSource`. Done.
 
 ### Why
 - The worker and rate limiter model fits goroutines.
@@ -55,7 +55,7 @@ The worker, rate limiter and live dashboard need concurrency and streaming.
 - **SDK version.** v2.9.0 was released on 2026-11-10. It is the newest v2 release that is at least 14 days old, the same cooldown as npm. Every v2 release from v2.0.0 to v2.15.0 and v1.84.0 have the types that we use. `OutputConfigParam` is identical in v2.9.0 and v2.15.0. The v2.10.0 to v2.15.0 changelogs list no Messages API change. Move to a newer release only with the owner.
 - **Client uses only what the app passes.** `anthropic.NewClient` reads `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_PROFILE` and `ANTHROPIC_BASE_URL` by default. A stray `ANTHROPIC_BASE_URL` would send the key to another host. `llm.NewAnthropic` passes `WithoutEnvironmentDefaults`, the key and a fixed base URL. A test sets the variables and checks that they have no effect.
 - v2.9.0 sends the API key as `Authorization: Bearer`, not `x-api-key`. The live API accepted it (see Verification log).
-- `EventSource` cannot send an `Authorization` header (D-12). It cannot send a POST body (the content generate route, D-05). The frontend reads SSE with `fetch`, reconnects by hand and gets a full snapshot (D-09). Done for the content stream. Planned for the dashboard stream.
+- `EventSource` cannot send an `Authorization` header (D-12). It cannot send a POST body (the content generate route, D-05). The frontend reads SSE with `fetch`, reconnects by hand and gets a full snapshot (D-09). Done.
 
 ### AI contribution
 - AI listed "Go or PHP" and the live transport (polling, SSE, WebSocket) as open questions. The owner selected the stack.
@@ -560,7 +560,7 @@ The case requires `/metrics`, `/health` and a live delivery dashboard. Setup is 
 - Index on `deliveries (campaign_id, status)` for the dashboard `GROUP BY status`.
 - `/healthz` (liveness) and `/readyz` (database check, and a flag when the mock LLM is active).
 - SSE for the dashboard: no write timeout on the SSE route, heartbeat comments, a full snapshot on reconnect.
-- The frontend reads SSE with `fetch`, not `EventSource`. It reconnects by hand and gets a full snapshot. Done for the content stream. Planned for the dashboard stream.
+- The frontend reads SSE with `fetch`, not `EventSource`. It reconnects by hand and gets a full snapshot. Done.
 - **Dashboard stream.** `GET /api/campaigns/{id}/stream` (bearer token, D-12). Event `stats` with a full snapshot: `campaign_id`, `campaign_status`, `counts` (all 7 delivery statuses, zero filled), `total`, `at`. The first event comes at once. Then one event per tick (1 s). A comment line `: ping` every 15 s keeps idle connections open. An unknown campaign gets `404` before the stream starts. The cap is 64 streams (`503` `too_many_streams`). A slow client gets the newest snapshot, not a queue. Each write has a 10 s deadline, because the route has no server write timeout. The route sends codes and counts only.
 - **Shutdown order.** `Broadcaster.Run` ends first. It closes every stream. Then `http.Server.Shutdown` runs, so it does not wait for open streams.
 - One aggregation per tick, sent to all SSE clients.
@@ -586,7 +586,7 @@ The case requires `/metrics`, `/health` and a live delivery dashboard. Setup is 
 - The dashboard runs `GROUP BY status` on every SSE tick. The index keeps this query cheap at seed scale.
 - A reviewer reads `/metrics` directly or points their own Prometheus at it.
 - A lease that is not released expires after 30 s. The reaper recovers the row, so a kill does not lose messages.
-- The dashboard depends on SSE through the Vite dev proxy. Proxy buffering must be checked.
+- **Frontend server: the Vite dev server stays (owner decision, 2026-11-29).** Both streams pass through its proxy without buffering (see Verification log). A static build needs an nginx config for SSE (`proxy_buffering off`, no read timeout, no gzip on the route). That is one more service and one more place for a buffering error. The dev server is not for production. README lists this as a limitation.
 
 ### AI contribution
 - The owner chose Prometheus, the two health endpoints, SSE and seeded failure injection.
@@ -807,4 +807,4 @@ Auth: one user with a simple token (D-12). Cost limit per token.
 | Race detector on `internal/delivery` and `tests/integration`. | **Clean.** No `DATA RACE`. `make test-race` runs `go test -race` in a Debian golang image with `CGO_ENABLED=1` (the Alpine test image has no C compiler). | `make test-race`, 2026-11-28 |
 | Go `net/http` repeats a request that has an `Idempotency-Key` header. | **True, on a reused connection.** `isReplayable` returns true for such a request. `shouldRetryRequest` returns false for a fresh connection and goes on for a reused one. After a lost response the transport can send the request again before the worker sees an error. | Go 1.27.4 source, `net/http/request.go` and `transport.go` |
 | The mock provider with seed 1 and the compose defaults (5 % `503`, 1 % lost) sends a whole campaign. | **True.** 151 rows (77 SMS, 74 email) all `sent`. The mock holds 151 unique keys for the campaign. 7 rows needed a retry. One lost response ended as a replay. The SSE stream showed `draft`, then `approved` with 151 `sent`. | `docker compose up`, approve through the API, `GET /v1/stats`, 2026-11-29 |
-| The Vite dev proxy does not buffer a POST event stream. | **True for `POST /api/campaigns/{id}/content/generate`.** Playwright through `localhost:5173` read partial field text while the stream ran. The dashboard stream is not checked yet. | Playwright run, 2026-11-29 |
+| The Vite dev proxy does not buffer a POST event stream. | **True.** Playwright through `localhost:5173` read partial field text of `POST /api/campaigns/{id}/content/generate` while the stream ran. It also read 11 different progress values in about 6 s from `GET /api/campaigns/{id}/stream` (935 rows). The owner kept the dev server (D-09). | Playwright run, 2026-11-29 |
