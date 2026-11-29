@@ -236,3 +236,17 @@ My decisions:
   for a fix, because D-08 says the whole channel pauses.
 - I skipped low-value review notes and kept the wall-clock bounds that
   had a large margin.
+
+## 08-mockprovider-dashboard-sse.txt
+  I built the mock provider and the backend SSE route for the dashboard.
+
+My decisions:
+- Throughput: I asked for two measurements, pool 32 and pool 128 at a
+  1 s provider delay. The results confirm the rule
+  sends/s ≈ min(95, pool / latency): 29.7/s and 91.4/s. The default
+  stays 32, because real providers answer in 100–300 ms.
+- Tests start the mock in process. This is a test-only exception to
+  the D-11 import rule. App code never imports the mock.
+- CI failure: make secrets found 5 matches in git history. I checked
+each one myself: a placeholder in a comment, the local dev token and
+go.sum hashes. No real secret. The fix is in the next commit.

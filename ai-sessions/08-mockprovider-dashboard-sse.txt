@@ -1,0 +1,763 @@
+▗ ▗   ▖ ▖  Claude Code v2.1.332
+           Opus 5.5 · Claude Team
+ ▘▘   ▝▝   ~/Desktop/workspace/smart-campaign-composer
+
+⚠ Your login expires in 3 days · run /login to renew
+
+❯ /plan                                                                         
+  ⎿  Turned on plan mode
+
+❯ lets build our mock provider and dashboard sse.                               
+  follow D-07, D-09 and the "planned" lines in DECISIONS.                       
+  not in docs yet:                                                              
+  - B6 test: provider stores the message, the response is lost, retry gets a    
+  replay.                                                                       
+  - GET /v1/stats on the mock (received, unique keys, replays) to prove no      
+  double send.                                                                  
+  - measure sends/s with pool 32 and 1 s delay. record it in README.            
+
+  Searched for 1 pattern, read 1 file, ran 3 shell commands (ctrl+o to expand)
+
+⏺ Reading DECISIONS D-02, D-07, D-09, D-11 is done. Now I read the worker tests,
+  the worker config and the delivery schema.
+
+  Ran 4 shell commands (ctrl+o to expand)
+
+⏺ With a pool of 32 and a 1 s delay, the worker can send at most about 32
+  requests/s per channel, below the 95/s limit. I have three scope questions to
+  settle before writing the plan. · summary
+
+⏺ Answered Claude's questions:
+  ⎿  · Pool 32 with a 1 s provider delay gives about 32 sends/s per channel 
+     (pool ÷ latency). The 95/s limit needs about 96+ goroutines at 1 s. What do
+     we record in README? → 32 and 128, keep default (Recommended)
+     · What does 'dashboard SSE' include in this step? → Backend route only 
+     (Recommended)
+     · The B6 test and the throughput measurement need the real mock provider. 
+     D-11 says 'no app package imports mockprovider'. How do tests run it? → 
+     In-process, test-only (Recommended)
+
+⏺ Updated plan
+  ⎿  /plan to preview
+
+⏺ Approved Claude's plan
+  ⎿  Plan saved to: ~/.claude/plans/lets-build-our-mock-ethereal-creek.md · 
+     /plan to edit
+     Plan: mock provider (D-07, D-09) and dashboard SSE route
+
+     Context
+
+     - cmd/mockprovider is a skeleton (only /healthz). The worker and
+       provider.Client are done. Tests use a hand-made fakeProv in
+       tests/integration/worker_test.go.
+     - The case needs a mock provider that returns 5xx, 429 and delays, and a
+       live dashboard.
+     - D-07: persistent key store in its own database, 24 h retention, replay
+       200 + Idempotent-Replayed: true. D-09: seeded faults, SSE with heartbeat,
+       full snapshot, one aggregation per tick. D-11: embedded migrations,
+       broadcaster in httpapi.
+     - New items from the owner: B6 test (stored, response lost, retry gets
+       replay), GET /v1/stats, throughput measurement in README.
+     - Owner answers: measure pool 32 and 128 (default stays 32); backend SSE
+       route only (Vue page stays in the frontend step); tests start the mock
+       in-process (test-only exception to the D-11 import rule).
+     - Work on a branch feat/mock-provider. Commit only after tests,
+       security-reviewer and the owner decision.
+
+     1. Mock provider — backend/internal/mockprovider/
+
+     Files: migrate.go, migrations/0001_init.sql, store.go, fault.go, server.go,
+     config.go, tests.
+
+     Migrations (no new dependency). Migrate(ctx, pool) applies embedded
+     migrations/*.sql in name order. Table schema_migrations(version text PK, 
+     applied_at). One transaction per file. pg_advisory_xact_lock stops two
+     instances racing.
+
+     Schema (own database mockprovider, already created by 
+     docker/postgres-init/01):
+     - messages(idempotency_key text PK, channel, recipient, subject, text, 
+       html, message_id text UNIQUE, created_at).
+     - requests(id bigserial PK, channel, idempotency_key, arrived_at 
+       timestamptz, result text). Result: accepted, replayed, rate_limited,
+       server_error, lost, bad_request. Index on (idempotency_key) and
+       (arrived_at).
+     - Retention: delete rows older than 24 h at startup and every hour (D-07).
+
+     Request flow (POST /v1/sms, POST /v1/email):
+     1. Take arrival time first (D-08 rate test measures here).
+     2. Validate: Idempotency-Key present, JSON body, required fields (to,text;
+        email also subject,html). Bad → 400 (client maps to permanent).
+     3. Insert the requests row. n = number of requests for this key with id <=
+        own id (attempt number at the mock).
+     4. Fault decision Fault(key, n):
+        - default: seeded hash sha256(seed, key, n) → uniform value →
+          rate_limited / server_error / lost / none by configured rates; delay
+          from the same hash in [min,max]. Same seed + key + n gives the same
+          result, independent of request order and concurrency.
+        - tests can set Config.Fault func(key string, n int) Decision
+          (in-process only).
+     5. rate_limited → 429 + Retry-After. server_error → 503. Nothing stored.
+     6. Sleep the delay (context-aware).
+     7. INSERT ... ON CONFLICT (idempotency_key) DO NOTHING RETURNING 
+        message_id. Conflict → select the stored message_id → 200 +
+        Idempotent-Replayed: true. New → 202 {"message_id"}.
+     8. lost → message is stored, then the handler hijacks the connection and
+        closes it without a response. The client sees a connection error → Retry
+        with the same key (D-07).
+     9. Update requests.result.
+
+     GET /v1/stats: {received, unique_keys, replays, by_result{...}, 
+     by_channel{sms:{...}, email:{...}}}. received = valid requests. unique_keys
+     = rows in messages. replays = requests with result replayed. Proof of no
+     double send: one messages row per key (PK), and unique_keys equals the sent
+     rows in the app.
+
+     Config (env, validated at startup, fail on bad value): DATABASE_URL,
+     MOCK_SEED (default 1), MOCK_RATE_5XX (0.05), MOCK_RATE_429 (0.01),
+     MOCK_RATE_LOST (0.01), MOCK_DELAY_MIN (50ms), MOCK_DELAY_MAX (300ms),
+     MOCK_RETRY_AFTER (1s). Rates in [0,1], sum ≤ 1, min ≤ max. Defaults make
+     retries visible on the dashboard.
+
+     cmd/mockprovider/main.go: load config, pgx pool (platform.NewPool),
+     Migrate, retention loop, server on :8081. Remove the "Skeleton" comment.
+
+     docker-compose.yml: add the MOCK_* env vars with defaults to mockprovider.
+
+     2. Dashboard SSE route — backend/internal/httpapi/
+
+     - New live.go: Broadcaster (non-handler type, D-11).
+       NewBroadcaster(snapshot func(ctx, id) (Snapshot, error), tick). Run(ctx).
+     - Each tick (1 s): for each campaign with ≥ 1 subscriber, call snapshot
+       once and send the result to all its subscribers (D-09: one aggregation
+       per tick).
+     - Subscriber channel: buffer 1, latest snapshot replaces an unread one. A
+       slow client never blocks the loop.
+     - Snapshot: {campaign_id, campaign_status, counts{all 7 statuses, zero 
+       filled}, total, at}. Always a full snapshot, so a reconnect needs no
+       extra logic.
+     - Route GET /api/campaigns/{id}/stream under bearerAuth (D-12). Unknown id
+       → 404 before the stream starts. Headers like the content-generate SSE
+       (campaigns.go:114). First event at once on connect. Event name stats.
+       Heartbeat comment : ping every 15 s. Subscriber cap (64) → 503.
+     - Run exit closes all subscribers, so handlers return before srv.Shutdown
+       (else shutdown waits on open streams).
+     - Deps.Live *Broadcaster. Nil → no route.
+     - cmd/api/main.go: snapshot func = campaigns.Get + delivery.Stats(ctx, 
+       pool, id) (internal/delivery/rows.go:63). Start Run(ctx). Cancel it
+       before srv.Shutdown. No WriteTimeout (already absent).
+     - API returns codes and counts only. Frontend owns text.
+
+     3. Tests
+
+     Unit, internal/mockprovider (no DB): fault decision table-driven: same seed
+     → same sequence; different seed → different; rates approx. right over 10
+     000 keys; config validation table.
+
+     PostgreSQL, internal/mockprovider or tests/integration (mock DB
+     mockprovider_test; helper creates it from TEST_DATABASE_URL if missing,
+     then Migrate; also add docker/postgres-init/03-mockprovider-test-db.sql for
+     fresh volumes):
+     - New key → 202; same key → 200 + replay header + same message_id.
+     - 429 → Retry-After, nothing stored. 503 → nothing stored.
+     - lost → client gets connection error, message stored.
+     - Bad request → 400. Stats counts. Migrate twice is a no-op. Retention
+       delete.
+     - Contract test: provider.Client against the mock maps every result to the
+       right delivery.Outcome.
+
+     B6, tests/integration/mockprovider_test.go:
+     TestWorkerLostResponseGetsReplay. Mock in-process (httptest), Fault: n==1 →
+     lost, else none. Approve a campaign with N recipients, run the worker with
+     provider.Client. Assert: every row sent, attempts == 2, stored
+     provider_message_id equals the mock's original id; stats received == 2N,
+     unique_keys == N, replays == N.
+
+     Seeded chaos, same file: TestWorkerWithSeededFaults. Fixed seed, small
+     rates, short delays, ~200 rows. Assert: all rows sent, unique_keys == rows,
+     max ≤ 100 arrivals in any 1 s window (reuse maxPerSecond,
+     worker_test.go:145, reading requests.arrived_at). Lower-bound waits only.
+
+     httpapi, live_test.go (fake snapshot): 401 without token; 404 unknown id;
+     first event at once; 3 clients on one campaign → 1 snapshot call per tick;
+     heartbeat seen; client disconnect removes subscriber; Run stop ends
+     handlers; cap → 503.
+
+     4. Throughput measurement
+
+     - tests/integration/measure_test.go, build tag measure. Mock in-process,
+       fixed 1 s delay, no faults. Runs pool 32 (600 SMS rows) and pool 128 (1
+       200 rows). Rate = arrivals in the steady middle window from
+       requests.arrived_at. Logs sends/s. No assertion on speed (memory: no
+       wall-clock upper bounds).
+     - Makefile: make measure → go test -tags measure -count=1 -v -run Measure 
+       ./tests/integration/... in the test container.
+     - Expected: about 32/s (pool 32), about 95/s (pool 128, limiter cap).
+     - README: new section "Throughput" with the measured values, date, machine
+       note, the rule sends/s ≈ min(95, pool ÷ latency), and that the default
+       stays 32.
+
+     5. Docs (STE style)
+
+     - DECISIONS D-07: fault modes incl. lost, /v1/stats, attempt number n,
+       schema. D-08 Consequences: measured throughput, pool ÷ latency. D-09: SSE
+       route path, snapshot shape, tick 1 s, heartbeat 15 s, subscriber cap,
+       shutdown order. D-11: test-only in-process import exception. AI
+       contribution lines.
+     - CLAUDE.md: add make measure; keep it lean.
+     - README: mock env vars; how to read stats: docker compose exec 
+       mockprovider wget -qO- localhost:8081/v1/stats.
+
+     Verification
+
+     1. make test (Go unit + PostgreSQL + Vitest) passes.
+     2. make test-race passes (integration tests change).
+     3. make lint passes.
+     4. make measure → record values in README.
+     5. docker compose up: approve a seed campaign, curl -N -H "Authorization: 
+        Bearer dev-token" localhost:8080/api/campaigns/{id}/stream shows stats
+        events and heartbeats; mock /v1/stats shows unique_keys == sent rows and
+        replays > 0.
+     6. security-reviewer on the diff. Show the report. Wait for the owner's
+        commit decision.
+
+⏺ Plan approved. I create the branch and read the test helpers that I reuse.
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+⏺ Branch created. I write the mock provider package now. First the config, the
+  fault decision and the migrations.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ I remove the placeholder line in migrate.go. Then I write the server and the
+  store.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ The purgeLoop stub is wrong. I fix it with the real pool type.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Build passes. I read two existing worker tests to match their style in the new
+  tests.
+
+  Searched for 1 pattern, ran 1 shell command (ctrl+o to expand)
+
+⏺ Now the unit tests (no database) for config and the fault decision.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ The unit tests pass. Now the PostgreSQL tests: the mock contract, the B6 test,
+  and the seeded-faults test.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ The draft ended with garbage. I rewrite the whole test file cleanly.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ gofmt flagged the file. I format it, then run the new tests in the compose
+  test container.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ All new tests pass. Two test closures share state with handler goroutines
+  without a lock. make test-race would flag that. I add mutexes.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Step 2, the SSE route. I read the helpers that the handler reuses.
+
+  Searched for 2 patterns, ran 1 shell command (ctrl+o to expand)
+
+⏺ There are no status constants in delivery. The status list goes into live.go.
+  I write the broadcaster, the route and the wiring.
+
+  Ran 1 shell command (ctrl+o to expand)
+⏺ The shutdown order needs an explicit wait for the broadcaster. Then I write
+  the httpapi tests.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ The httpapi tests pass. Now the throughput measurement. It is a test with a
+  measure build tag, a Makefile target and a lint tag.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ The measurement is done. I check that .golangci.yml still has gosec. Then I
+  update compose and run the full checks.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Compose is valid. Now the full Go suite, then the race detector and lint, one
+  after the other because they share the test database.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ All Go tests pass. The broadcaster is concurrent code, so I add
+  internal/httpapi to the race run, then run race and lint.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Two problems. BSD sed failed, so the race run did not start. Lint found one
+  real issue: identical expressions in a test. I fix both.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Race and lint pass. Now the end-to-end check from the plan. I read the request
+  shapes of the approve flow first.
+
+  Ran 3 shell commands (ctrl+o to expand)
+
+⏺ The campaign has version 0, not 1. I redo the generate step with version 0,
+  approve it, and read the stream.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ The stream shows the campaign move from draft to approved and end with 151
+  rows sent. Now I compare with the mock's own counters.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ The result is consistent. 151 rows are sent, and the mock holds 151 unique
+  keys. One request was lost and replayed, and 7 rows needed a retry. I stop the
+  stack, then update the docs.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ I rely on one claim from memory: net/http retries a request with an
+  Idempotency-Key header by itself. CLAUDE.md says to verify behavior in the
+  source. I check the Go source first.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ The Go source confirms it. A reused connection plus an Idempotency-Key header
+  makes net/http retry a POST by itself. Now I write the docs: README,
+  DECISIONS, CLAUDE.md.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Docs are done. CLAUDE.md requires the security-reviewer agent on a code diff.
+  I start it and run the full make test at the same time.
+
+⏺ security-reviewer(Security review of mock provider diff)
+  ⎿  Backgrounded agent (↓ to manage · ctrl+o to expand)
+
+  Ran 1 shell command (ctrl+o to expand)
+
+› Message from security-reviewer
+  No BLOCK finding. I read the full diff and all untracked files in scope. I did
+  not run any tests or builds.
+
+  WARN: none.
+
+  NOTE:
+  1. /Users/ynskaydan/Desktop/workspace/smart-campaign-composer/backend/internal
+  /mockprovider/server.go:105-125 (send). `st.begin` inserts a `requests` row
+  with result `pending`. If `st.put` then fails, or the second query in `begin`
+  fails, `s.fail` answers 500 and `finish` is never called. The row stays
+  `pending` until the 24 h purge.
+     - Failure scenario: a DB error or a request-context cancel during `put`
+  leaves a `pending` row. `/v1/stats` `received` then counts a request with no
+  result. The worker retries with the same key.
+     - This is harmless to the no-double-send proof, because `unique_keys` comes
+  from `messages`. It only makes the stats less clean.
+
+  2. server.go:81-87, `Config.DelayMax`. The mock has no cap on concurrent
+  requests. Each request sleeps up to `DelayMax`, and `MOCK_DELAY_MAX` has no
+  upper bound. The mock has no host port and is for local use only. Setting
+  `MOCK_DELAY_MAX=1h` with a burst of requests can pile up goroutines. Each one
+  waits on the delay with the client's context, and the client timeout frees it.
+  No action is needed unless the mock is exposed.
+
+  3. /Users/ynskaydan/Desktop/workspace/smart-campaign-composer/backend/internal
+  /httpapi/live.go:210-218 (streamCampaign). The 64-stream cap does not limit
+  the rate of connects. Every connect runs `live.snapshot` once (`campaigns.Get`
+  plus `delivery.Stats`, 5 s timeout) before the cap is useful. A client with a
+  valid token can reconnect in a loop and run one DB aggregation per connect.
+  This needs the bearer token and is not an anonymous DoS. The single static
+  token model (D-12) accepts it.
+
+  4. live.go:116-145 (publish). Snapshots are computed one campaign after
+  another, each with a 5 s timeout.
+     - Failure scenario: up to 64 distinct campaigns are subscribed and the DB
+  is slow. One tick can take more than 1 s, so updates are late.
+     - For a campaign that fails every tick (a deleted campaign), `slog.Error`
+  runs once per tick while a subscriber exists. The subscriber exists only until
+  its handler returns. The first-snapshot 404 in the handler removes it, so the
+  window is short.
+
+  5. mockprovider/server.go:101. The `Idempotency-Key` header is checked for
+  length only (255 bytes). A key with non-UTF-8 bytes (obs-text, 0x80 and up)
+  passes the check. The Postgres insert then fails with an invalid byte
+  sequence. The mock answers 500, not 400. This is mock-only and has no safety
+  effect.
+
+  Areas checked, no violation:
+  - **SQL.** `mockprovider/store.go` and `migrate.go` use fixed text with `$n`
+  placeholders. `Purge` passes seconds as `$1`. Migration SQL comes from
+  `go:embed`, not from values. `mockprovider_test.go:52` builds `CREATE DATABASE
+  `+mockTestDB. `mockTestDB` is a package `const`, so no value reaches the SQL
+  and this is not the forbidden pattern. The `pg_database` lookup uses `$1`.
+  - **Module rules.**
+    - Only `cmd/mockprovider/main.go` and
+  `tests/integration/mockprovider_test.go` import `internal/mockprovider`. The
+  test import is the owner-approved exception, and D-11 records it.
+    - `httpapi` does not import `mockprovider`.
+    - `segment.Fragment` is untouched.
+    - No sqlc file changed.
+  - **Auth, D-12.** `GET /api/campaigns/{id}/stream` is registered on the `api`
+  mux behind `bearerAuth`. An empty token rejects the request. A 404 for an
+  unknown campaign comes before the stream starts, but only after auth.
+  - **SSE, D-09.**
+    - `http.Server` in `cmd/api/main.go` has no `WriteTimeout`. A per-write
+  deadline of 10 s is set with `ResponseController`.
+    - Shutdown order is correct. `stopLive()` runs, then `<-liveDone`, then
+  `srv.Shutdown`. `Run` closes all subscriber channels, so the handlers return.
+  A second `stopLive` call from `defer` is idempotent.
+    - `subscribe` returns `errLiveClosed` after close. `unsubscribe` is safe
+  after `close`, which resets the map and the count.
+    - Subscriber channels have capacity 1. `publish` is the only sender, and it
+  sends under `b.mu`. `close` also holds `b.mu`, so there is no send on a closed
+  channel and no data race. `heartbeat` and `maxSubs` are read-only after
+  construction.
+    - No goroutine leak: the handler ends on request-context cancel, channel
+  close or write error. The heartbeat ticker is stopped.
+  - **Metrics.** No `campaign_id` label was added. I found no Prometheus change
+  in the diff.
+  - **Stream content.** `Snapshot` holds `campaign_id`, `campaign_status`,
+  `counts` for the 7 statuses, `total` and `at`. Only `v.Status` is taken from
+  the campaign view. No content, rule, recipient or error text is sent. Event
+  data is `json.Marshal` output, which has no raw newline, so there is no SSE
+  injection.
+  - **Mock resource limits.**
+    - The body is limited to 64 KiB with `MaxBytesReader`. The key is limited to
+  255 bytes. A NUL in a field is rejected.
+    - `begin` uses the pool and releases the connection before the delay, so
+  connections are not held during the injected delay.
+    - `finish` uses `WithoutCancel` plus a 2 s timeout.
+    - `panic(http.ErrAbortHandler)` is the intended pattern. The message and the
+  `lost` result are stored first. net/http drops the connection and logs
+  nothing.
+    - `purgeLoop` stops on context cancel. A late `Purge` after `pool.Close`
+  only returns an error.
+    - `LoadConfig` rejects NaN, a rate sum above 1, and `DelayMin` above
+  `DelayMax`. `Config.String` hides the database URL.
+  - **Fault logic.** `Decide` is a pure function of (seed, key, n). `begin`
+  computes `n` from the row id order, so concurrent requests are deterministic
+  per key. `put` uses `ON CONFLICT DO NOTHING` plus a read, which is race-safe
+  for two requests with the same key.
+  - **Secrets and files.** The compose `MOCK_*` variables are non-secret tuning
+  values with defaults. `.env`, `ai-sessions/` and `docs/case.md` are not
+  touched. `.golangci.yml` adds only the `measure` tag. `measure_test.go` has no
+  assertion on wall-clock speed, so it follows the "no upper bound" rule.
+  - **Compose and CI.** No new images, no new GitHub Actions and no new
+  workflow. The `test-race` command adds `./internal/httpapi/...`.
+
+  BLOCK: 0, WARN: 0 (5 NOTE)
+
+⏺ Agent "Security review of mock provider diff" finished · 51s
+
+⏺ Mock provider und Dashboard-SSE sind gebaut. make test, make test-race und
+  make lint laufen grün. Ich habe nichts committed. Die Arbeit liegt uncommitted
+  auf dem Branch feat/mock-provider.
+
+  Der security-reviewer meldet 0 BLOCK, 0 WARN und 5 NOTE. Die Verifikation
+  unten ist komplett. Die Befunde stehen darunter.
+
+  Was gebaut ist
+  - Mock provider (internal/mockprovider, cmd/mockprovider):
+    - Eigene Datenbank, eigene eingebettete Migrationen, Retention 24 h.
+    - POST /v1/sms und POST /v1/email mit Idempotency-Key. Ein bekannter Key
+      bekommt 200 mit Idempotent-Replayed: true.
+    - Seeded Fehler: 503, 429 mit Retry-After, Delay und "lost response". Bei
+      "lost response" speichert der Mock die Nachricht und trennt dann die
+      Verbindung.
+    - Neue Compose-Variablen MOCK_* mit Defaults.
+  - GET /v1/stats auf dem Mock: received, unique_keys, replays, Zähler pro
+    Ergebnis und Kanal.
+  - Dashboard-SSE (httpapi/live.go):
+    - Route GET /api/campaigns/{id}/stream mit Bearer-Token.
+    - Ein Snapshot pro Campaign und Tick (1 s) für alle Clients, Heartbeat alle
+      15 s.
+    - Cap von 64 Streams, 404 vor Stream-Start. cmd/api stoppt den Broadcaster
+      vor Shutdown.
+  - B6-Test: TestWorkerLostResponseGetsReplay. Er prüft received == 2N,
+    unique_keys == N, replays == N und die Message-IDs.
+  - Seeded-Chaos-Test, make measure und die Doku in README, DECISIONS
+    (D-07/08/09/11 und Verification log) und CLAUDE.md.
+
+  Verifikation
+  - Ende-zu-Ende mit docker compose: Kampagne mit 151 Zeilen. Alle sent, der
+    Mock hält 151 unique keys. Eine lost response endete als Replay, 7 Zeilen
+    brauchten einen Retry. Der Stream lief von draft zu approved mit 151 sent.
+  - Durchsatz (README, 1 s Delay): Pool 32 ergibt 29,7 req/s im Steady State und
+    30,5 sends/s gesamt. Pool 128 ergibt 91,4 req/s und 86,1 sends/s, höchstens
+    96 Requests in einem 1-s-Fenster. Der Default bleibt 32.
+
+  Entscheidungen und Abweichungen, bitte prüfen
+  - Die Mock-Queries sind handgeschriebenes SQL mit $n, kein sqlc. CLAUDE.md
+    sagt "Static queries: sqlc". Ich habe das in D-11 notiert.
+  - tests/integration importiert mockprovider und startet es in-process. Das ist
+    die von dir gewählte Test-Ausnahme, in D-11 vermerkt.
+  - Der Default für MOCK_RATE_429 ist 0,002 statt 1 %. Jede 429 pausiert den
+    ganzen Kanal.
+  - net/http wiederholt einen POST mit Idempotency-Key auf einer
+    wiederverwendeten Verbindung selbst. Das habe ich im Go-Quelltext geprüft.
+    Der B6-Test prüft deshalb attempts nicht.
+  - Ich habe internal/httpapi in make test-race aufgenommen und in CLAUDE.md
+    eingetragen.
+  - Die Messzahlen tragen das Datum 2026-11-29 (lokale Zeit).
+  - Das Vue-Dashboard und der fetch-Reader bleiben im Frontend-Schritt
+    ("planned" in D-01, D-09 und D-12).
+
+  NOTEs des Reviewers
+  Es sind alles Mock-Details oder Konsequenzen des Single-Token-Modells, kein
+  Handlungsbedarf für den Commit. Zwei möchte ich kurz nennen:
+  - Bei einem DB-Fehler in put bleibt eine pending-Zeile in requests. received
+    wird dadurch unsauber, der Doppelversand-Beweis bleibt gültig.
+  - Ein Key mit nicht-UTF-8-Bytes gibt im Mock 500 statt 400.
+
+  Soll ich committen? Wenn ja, sage bitte, ob ich die zwei kleinen NOTE-Fixes
+  (pending-Zeile, Key-Validierung) vorher mache.
+
+✻ Brewed for 19m 10s · done 1:31 AM
+
+※ recap: Goal: build the mock provider and dashboard SSE route; both are done and tested on branch feat/mock-provider, uncommitted, with the security review at 0 BLOCK. Next, I'm waiting for your commit decision, including whether to fix the two small review notes first. (turn off recaps in /config)
+
+❯ /auto-mode-setup 
+  ⎿  Gathering data and drafting your auto-mode setup; back soon
+
+❯ i don't know german please explain in english                                 
+
+⏺ The mock provider and the dashboard SSE route are built. make test, make 
+  test-race and make lint pass. I did not commit anything. The work is
+  uncommitted on branch feat/mock-provider. The security-reviewer found 0 BLOCK,
+  0 WARN and 5 NOTE.
+
+  What is built
+  - Mock provider (internal/mockprovider, cmd/mockprovider):
+    - It has its own database and embedded migrations. Retention is 24 hours.
+    - POST /v1/sms and POST /v1/email use the Idempotency-Key header. A known
+      key gets 200 with Idempotent-Replayed: true.
+    - Seeded faults: 503, 429 with Retry-After, delays, and "lost response". For
+      a lost response, the mock stores the message, then drops the connection.
+    - Compose has new MOCK_* variables with defaults.
+  - GET /v1/stats on the mock returns received, unique_keys, replays, and counts
+    per result and per channel.
+  - Dashboard SSE (httpapi/live.go):
+    - Route: GET /api/campaigns/{id}/stream, with the bearer token.
+    - One snapshot per campaign per tick (1 s) goes to all clients. A heartbeat
+      comes every 15 s.
+    - The cap is 64 streams. An unknown campaign gets 404 before the stream
+      starts.
+    - cmd/api stops the broadcaster before Shutdown.
+  - B6 test: TestWorkerLostResponseGetsReplay checks received == 2N, unique_keys
+    == N, replays == N and the message IDs.
+  - Also added: a seeded-faults test, make measure, and doc updates in README,
+    DECISIONS (D-07, D-08, D-09, D-11, verification log) and CLAUDE.md.
+
+  Checks
+  - End to end with docker compose: the campaign had 151 rows. All are sent, and
+    the mock holds 151 unique keys. One lost response ended as a replay. Seven
+    rows needed a retry. The stream went from draft to approved with 151 sent.
+  - Throughput (1 s provider delay, in README):
+
+  ┌──────┬──────────────┬──────────────┬───────────────────────┐
+  │ Pool │ Steady state │   Overall    │ Max in any 1 s window │
+  ├──────┼──────────────┼──────────────┼───────────────────────┤
+  │ 32   │ 29.7 req/s   │ 30.5 sends/s │ 32                    │
+  ├──────┼──────────────┼──────────────┼───────────────────────┤
+  │ 128  │ 91.4 req/s   │ 86.1 sends/s │ 96                    │
+  └──────┴──────────────┴──────────────┴───────────────────────┘
+
+  The default pool stays 32.
+
+  Deviations from the rules, please review
+  - The mock's queries are hand-written SQL with $n placeholders, not sqlc.
+    CLAUDE.md says "Static queries: sqlc". I noted this in D-11.
+  - tests/integration imports mockprovider and starts it in process. This is the
+    test-only exception you chose. It is recorded in D-11.
+  - The default MOCK_RATE_429 is 0.002, not 1%. Each 429 pauses the whole
+    channel, so 1% would keep the channel paused almost all the time.
+  - Go's net/http can retry a POST that has an Idempotency-Key header on a
+    reused connection. I confirmed this in the Go source. The B6 test therefore
+    does not assert attempts.
+  - I added internal/httpapi to make test-race and to CLAUDE.md.
+  - The throughput numbers carry the date 2026-11-29 (local time).
+  - The Vue dashboard page and the fetch reader stay in the frontend step. They
+    are still marked "planned".
+
+  Reviewer NOTEs
+  All five are mock details or consequences of the single-token model. None
+  blocks a commit. Two worth knowing:
+  - If a database write fails midway, a request row stays pending. That makes
+    received less clean. The no-double-send proof still holds.
+  - A key with non-UTF-8 bytes gives 500 instead of 400 in the mock.
+
+  Do you want me to commit? Tell me if I should first fix those two small NOTEs.
+
+✻ Brewed for 8s · done 1:37 AM
+
+⏺ Saved to /Users/ynskaydan/.claude/settings.json (environment, 
+  soft_deny). Run `claude auto-mode config` to see the effective result.
+
+❯ you can skip notes and commit                                                 
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ I committed everything as 85c1955 on branch feat/mock-provider. I skipped the
+  two small NOTE fixes, as you said.
+
+  I did not push the branch or open a pull request. I added no Claude
+  attribution to the commit.
+
+✻ Cogitated for 6s · done 1:58 PM
+
+❯ before close this session in CI tests make test is failing, i checked and     
+  added terminal output below, may be we can add usage of read -s to test file  
+  or if you have better solution we can discuss but we need to finalize this    
+  failing problem before frontend development.                                  
+  git show c480a82:backend/internal/llm/anthropic_api_test.go | sed -n 5p       
+  sed -n 495,496p ai-sessions/05-audience-segment.txt                           
+  // Real Claude API tests. Run with: ANTHROPIC_API_KEY=... make test-api       
+         - curl -s localhost:8080/readyz → mock_llm: true.                      
+         - Without the token → 401. With -H 'Authorization: Bearer dev-token':  
+
+⏺ The pasted output shows two text matches. It does not show the CI failure
+  itself. I read the CI workflow and run the checks locally to find the real
+  cause.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ The failing CI step is make secrets (gitleaks), not make test. I list all 5
+  findings to check each one.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ All 5 findings are false positives. Two of them are in current-style code and
+  docs text. I add a narrow ignore file by fingerprint and test it.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ The failing CI step is make secrets (gitleaks), not make test. make test
+  passes locally. The .gitleaksignore fix is done and uncommitted. Locally make 
+  secrets now reports "no leaks found". I did not confirm the exit code in the
+  same run. I did not run the full CI sequence (make lint, make test, make vuln,
+  make audit) again after this change.
+
+  Cause
+  CI runs make secrets. It scans the full git history and finds 5 matches. All 5
+  are false positives:
+  - 1 in backend/internal/llm/anthropic_api_test.go: the comment Run with: 
+    ANTHROPIC_API_KEY=... make test-api. The ... is a placeholder, not a key.
+  - 4 in ai-sessions/05-audience-segment.txt:
+    - The same comment, as a diff line.
+    - Bearer dev-token, the public local default token (D-12).
+    - Two go.sum hashes (h1:...).
+
+  Why not read -s
+  read -s hides typed input at runtime. Gitleaks does not run the test. It reads
+  the text in git history. So read -s would not change the result.
+
+  Fix
+  I added .gitleaksignore with the 5 exact fingerprints and a comment for each.
+  - It is narrow. A new finding in any file, including ai-sessions/, still fails
+    CI.
+  - I did not rewrite history. I did not edit ai-sessions/, which is off-limits.
+
+  Other options
+  - Allowlist all of ai-sessions/ in a .gitleaks.toml. This is simpler, but it
+    would hide a real key that lands there later. I do not recommend it.
+  - Rewrite git history to remove the lines. This is destructive and not worth
+    it for false positives.
+
+  Decision for you
+  Should I commit .gitleaksignore on feat/mock-provider, or on its own branch? I
+  did not commit it because you did not ask for a commit this time.
+
+✻ Cooked for 31s · done 2:03 PM
+
+❯ nothing else you're done                                                      
+
+⏺ The .gitleaksignore file is still uncommitted in the working tree on
+  feat/mock-provider. I did not commit or push it. The mock provider and
+  dashboard SSE work is committed as 85c1955, also not pushed.
+
+  CI will keep failing at make secrets until the ignore file is committed.
+  Commit it before frontend work starts.
+
+✻ Cogitated for 2s · done 2:05 PM
+
+❯ /export                                                                       
+  ⎿  Conversation exported to /Users/ynskaydan/Desktop/workspace/smart-campaign-
+     composer/08-mock-provider-dashboard-sse.txt
+
+❯ oh i checked it but found another thing.                                      
+  replace the uncommitted .gitleaksignore with                                  
+  .gitleaks.toml: extend the default rules, add a global allowlist with         
+  regexTarget = "line" for three known false positives:                         
+  ANTHROPIC_API_KEY=... (literal dots), Bearer dev-token, go.sum h1: hashes.    
+  reason: every new ai-sessions export repeats these strings, so                
+  fingerprints break on each export.                                            
+  make secrets scans commits only. before the commit, also scan                 
+  ai-sessions/ with gitleaks dir. show me any remaining finding. then           
+  commit and run make secrets again.                                            
+  (i already merged main and you are in main branch now you can do here)        
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ I am on main. .gitleaksignore is untracked, so I delete it. I write
+  .gitleaks.toml and scan history and ai-sessions/.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Two findings remain, both the go.sum hash lines. My h1: regex did not match
+  them. I look at the actual lines, read only.
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+⏺ The export wrapped these lines, so the hash is cut and has no trailing =. I
+  match the go.sum shape instead: a module version, a space, then h1: and base64
+  text.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Both scans are clean. I commit only .gitleaks.toml, not the untracked export
+  file, then run make secrets again.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ .gitleaks.toml is committed on main as 3647fad. It replaces the uncommitted
+  .gitleaksignore, which I deleted. I did not push.
+
+  Config
+  - It extends the default rules. A global allowlist with regexTarget = "line"
+    covers the three known false positives:
+    - ANTHROPIC_API_KEY=..., with literal dots.
+    - Bearer dev-token.
+    - go.sum hashes.
+  - My first go.sum regex required a full 43-character hash with a trailing =.
+    Two lines in ai-sessions/05-audience-segment.txt (lines 1883 and 1887) are
+    cut by the export's line wrapping. They have no =, so they still matched as
+    findings. I changed the regex to match the go.sum shape: a module version, a
+    space, then h1: and base64 text. Hashes cut by line wrapping now match too.
+
+  Scans
+  - gitleaks dir on ai-sessions/: I ran it before the commit with the config
+    passed explicitly. The result is 0 remaining findings. The dir command does
+    not find the config by itself. If you scan ai-sessions/ by hand, pass -c 
+    .gitleaks.toml.
+  - make secrets after the commit: 35 commits scanned, no leaks found. I did not
+    capture the exit code. The "no leaks found" line is the evidence.
+
+  Because the allowlist matches line text, it hides those three strings in any
+  file. For example, a real Bearer dev-token in code would not be flagged. That
+  token is public by design (D-12).
+
+  CI should now pass the make secrets step. I only ran make secrets and the
+  ai-sessions/ scan, not make lint, make test, make vuln or make audit on main.
+
+✻ Baked for 45s · done 2:09 PM
+
+※ recap: The mock provider and dashboard SSE are built and committed, and CI's secret scan now passes locally after the `.gitleaks.toml` commit on main. Next action: push main so CI confirms, then start frontend development. (turn off recaps in /config)
