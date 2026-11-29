@@ -15,6 +15,7 @@ type Approval struct {
 	ApprovedAt    pgtype.Timestamptz
 	ExpectedSms   int32
 	ExpectedEmail int32
+	ScheduledAt   pgtype.Timestamptz
 }
 
 type Campaign struct {

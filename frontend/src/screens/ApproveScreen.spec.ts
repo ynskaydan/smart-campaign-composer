@@ -107,4 +107,59 @@ describe('ApproveScreen', () => {
     expect(w.get('[role=alert]').classes()).toContain('block')
     expect(w.text()).toContain('171/160')
   })
+  it('sends scheduled_local when the marketer schedules', async () => {
+    const { calls } = stubFetch({
+      'GET /api/campaigns/7': () => json(200, camp),
+      'POST /api/segments/preview': () => preview(12, 34),
+      'POST /api/campaigns/7/approve': () => json(200, { campaign: { ...camp, status: 'approved' }, warnings: [] }),
+    })
+    const w = mount(ApproveScreen, { props: { id: 7 } })
+    await flushPromises()
+    // Send now is the default: no time field.
+    expect(w.find('[data-testid=scheduled-local]').exists()).toBe(false)
+    await w.get('[data-testid=mode-later]').setValue(true)
+    // Without a time the button stays disabled.
+    expect(w.get('[data-testid=approve]').attributes('disabled')).toBeDefined()
+    expect(w.get('[data-testid=approve]').text()).toContain('Zamanla ve onayla')
+    await w.get('[data-testid=scheduled-local]').setValue('2099-01-01T10:30')
+    expect(w.get('[data-testid=approve]').attributes('disabled')).toBeUndefined()
+    await w.get('[data-testid=approve]').trigger('click')
+    await flushPromises()
+    expect(calls.find((c) => c.key.endsWith('/approve'))?.body)
+      .toEqual({ version: 3, expected_sms: 12, expected_email: 34, scheduled_local: '2099-01-01T10:30' })
+  })
+
+  it('does not send scheduled_local in send-now mode', async () => {
+    const { calls } = stubFetch({
+      'GET /api/campaigns/7': () => json(200, camp),
+      'POST /api/segments/preview': () => preview(12, 34),
+      'POST /api/campaigns/7/approve': () => json(200, { campaign: { ...camp, status: 'approved' }, warnings: [] }),
+    })
+    const w = mount(ApproveScreen, { props: { id: 7 } })
+    await flushPromises()
+    await w.get('[data-testid=mode-later]').setValue(true)
+    await w.get('[data-testid=scheduled-local]').setValue('2099-01-01T10:30')
+    await w.get('[data-testid=mode-now]').setValue(true) // back to now: the typed time must not leak
+    await w.get('[data-testid=approve]').trigger('click')
+    await flushPromises()
+    expect(calls.find((c) => c.key.endsWith('/approve'))?.body).toEqual({ version: 3, expected_sms: 12, expected_email: 34 })
+  })
+
+  it('shows the text of invalid_schedule and stays on the screen', async () => {
+    stubFetch({
+      'GET /api/campaigns/7': () => json(200, camp),
+      'POST /api/segments/preview': () => preview(12, 34),
+      'POST /api/campaigns/7/approve': () => json(422, { error: 'invalid_schedule' }),
+    })
+    const w = mount(ApproveScreen, { props: { id: 7 } })
+    await flushPromises()
+    await w.get('[data-testid=mode-later]').setValue(true)
+    await w.get('[data-testid=scheduled-local]').setValue('2020-01-01T10:30')
+    await w.get('[data-testid=approve]').trigger('click')
+    await flushPromises()
+    expect(w.get('[role=alert]').text()).toContain('geçmişte veya 30 günden uzak')
+    expect(location.hash).not.toBe('#/c/7/live')
+    // A bad time is not a stale campaign: the marketer can fix it and try again.
+    expect(w.get('[data-testid=approve]').attributes('disabled')).toBeUndefined()
+  })
 })

@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/ynskaydan/smart-campaign-composer/backend/internal/content"
 	"github.com/ynskaydan/smart-campaign-composer/backend/internal/delivery"
@@ -75,11 +76,16 @@ func lockAt(ctx context.Context, q *store.Queries, id int64, version int32) (sto
 
 // Approve creates all delivery rows in one transaction (D-06, D-11).
 // Any error rolls the transaction back. Nothing is written then.
+// scheduledLocal is empty (send now) or a local Europe/Istanbul time (D-13). A bad value fails before the transaction.
 // Order: lock the row, check version and status, check content, validate the content
 // with the longest first_name, create the rows, compare the counts with the expected counts.
-func (s *Service) Approve(ctx context.Context, id int64, version int32, expected delivery.Counts) (ApproveResult, error) {
+func (s *Service) Approve(ctx context.Context, id int64, version int32, expected delivery.Counts, scheduledLocal string) (ApproveResult, error) {
+	startAt, err := ParseSchedule(scheduledLocal, s.Now())
+	if err != nil {
+		return ApproveResult{}, err
+	}
 	var res ApproveResult
-	err := platform.WithTx(ctx, s.Tx, func(tx pgx.Tx) error {
+	err = platform.WithTx(ctx, s.Tx, func(tx pgx.Tx) error {
 		q := store.New(tx)
 		row, err := lockAt(ctx, q, id, version)
 		if err != nil {
@@ -115,7 +121,7 @@ func (s *Service) Approve(ctx context.Context, id int64, version int32, expected
 		if err != nil {
 			return fmt.Errorf("campaign: compile rule: %w", err)
 		}
-		actual, err := delivery.CreateRows(ctx, tx, id, frag)
+		actual, err := delivery.CreateRows(ctx, tx, id, startAt, frag)
 		if err != nil {
 			return err
 		}
@@ -126,8 +132,12 @@ func (s *Service) Approve(ctx context.Context, id int64, version int32, expected
 			return ErrAllEmpty
 		}
 
+		var scheduled pgtype.Timestamptz // NULL: now() of the transaction (D-13)
+		if !startAt.IsZero() {
+			scheduled = pgtype.Timestamptz{Time: startAt, Valid: true}
+		}
 		if err := q.InsertApproval(ctx, store.InsertApprovalParams{
-			CampaignID: id, ApprovedBy: ApprovedBy,
+			CampaignID: id, ApprovedBy: ApprovedBy, ScheduledAt: scheduled,
 			ExpectedSms: int32(actual.SMS), ExpectedEmail: int32(actual.Email), //nolint:gosec // counts are small, they come from COUNT of one transaction.
 		}); err != nil {
 			return fmt.Errorf("campaign: insert approval: %w", err)

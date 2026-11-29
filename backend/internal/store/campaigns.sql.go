@@ -108,6 +108,17 @@ func (q *Queries) CreateCampaign(ctx context.Context, arg CreateCampaignParams) 
 	return i, err
 }
 
+const getApprovalSchedule = `-- name: GetApprovalSchedule :one
+SELECT scheduled_at FROM approvals WHERE campaign_id = $1
+`
+
+func (q *Queries) GetApprovalSchedule(ctx context.Context, campaignID int64) (pgtype.Timestamptz, error) {
+	row := q.db.QueryRow(ctx, getApprovalSchedule, campaignID)
+	var scheduled_at pgtype.Timestamptz
+	err := row.Scan(&scheduled_at)
+	return scheduled_at, err
+}
+
 const getCampaign = `-- name: GetCampaign :one
 SELECT id, brief, status, version, segment_rule, sms_text, email_subject, email_body, discount_percent, created_at, updated_at, content_source FROM campaigns WHERE id = $1
 `
@@ -133,8 +144,8 @@ func (q *Queries) GetCampaign(ctx context.Context, id int64) (Campaign, error) {
 }
 
 const insertApproval = `-- name: InsertApproval :exec
-INSERT INTO approvals (campaign_id, approved_by, expected_sms, expected_email)
-VALUES ($1, $2, $3, $4)
+INSERT INTO approvals (campaign_id, approved_by, expected_sms, expected_email, scheduled_at)
+VALUES ($1, $2, $3, $4, COALESCE($5::timestamptz, now()))
 `
 
 type InsertApprovalParams struct {
@@ -142,14 +153,17 @@ type InsertApprovalParams struct {
 	ApprovedBy    string
 	ExpectedSms   int32
 	ExpectedEmail int32
+	ScheduledAt   pgtype.Timestamptz
 }
 
+// scheduled_at NULL: send now. now() is the transaction start, so it equals next_attempt_at of the rows (D-13).
 func (q *Queries) InsertApproval(ctx context.Context, arg InsertApprovalParams) error {
 	_, err := q.db.Exec(ctx, insertApproval,
 		arg.CampaignID,
 		arg.ApprovedBy,
 		arg.ExpectedSms,
 		arg.ExpectedEmail,
+		arg.ScheduledAt,
 	)
 	return err
 }

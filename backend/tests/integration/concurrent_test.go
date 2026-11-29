@@ -106,7 +106,7 @@ func TestConcurrentApprove(t *testing.T) {
 	calls := make([]func() error, n)
 	for i := range calls {
 		calls[i] = func() error {
-			_, err := s.Approve(context.Background(), v.ID, v.Version, exp)
+			_, err := s.Approve(context.Background(), v.ID, v.Version, exp, "")
 			return err
 		}
 	}
@@ -141,7 +141,7 @@ func TestConcurrentApproveAndEdit(t *testing.T) {
 		isApprove := make([]bool, 0, 2*each)
 		for i := 0; i < each; i++ {
 			calls = append(calls,
-				func() error { _, err := s.Approve(context.Background(), v.ID, v.Version, exp); return err },
+				func() error { _, err := s.Approve(context.Background(), v.ID, v.Version, exp, ""); return err },
 				func() error { _, err := s.EditContent(context.Background(), v.ID, v.Version, edited); return err })
 			isApprove = append(isApprove, true, false)
 		}

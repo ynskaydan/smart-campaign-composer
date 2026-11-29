@@ -376,6 +376,7 @@ Data and consent can change between approval and send.
 - Optimistic locking on the campaign state.
 - **Stale preview.** The approve request carries `expected_sms` and `expected_email`. The server compares each with the real row count of that channel inside the approval transaction. Any difference returns `409` and rolls back. The `approvals` row stores both values. The UI shows the new count and asks for approval again.
 - Consent is checked again at send time.
+- **Scheduled send.** Approval can set a later due time for all rows. The audience is still frozen at approval (D-13).
 - "Last 30 days" is calculated at approval in the `Europe/Istanbul` timezone.
 - Content cannot be edited after approval. Only cancel is supported.
 - Every query that changes campaign content uses `WHERE id = $1 AND version = $2 AND status IN ('draft','needs_review')` and sets `version = version + 1`. A stale or late write changes 0 rows.
@@ -759,6 +760,46 @@ The case brief has no authentication requirement. The out-of-scope list sets "on
 - AI proposed to add authentication later. The owner asked whether it should come now, and AI agreed because the generate route calls the paid API.
 - The `security-reviewer` agent found that the public default token and an open port together let a network user spend a real key. The owner chose both fixes: bind to `127.0.0.1` and log a startup warning. The owner added the 60 s timeout.
 - External review (claude.ai chat, findings B1–B8, N1–N5) found that `EventSource` cannot send the bearer token. The owner chose `fetch` for SSE.
+
+---
+
+## D-13 Scheduled send
+
+**Status:** Accepted.
+
+### Context
+`docs/case.md` lists scheduled send as a bonus. The marketer picks a time. The campaign sends then.
+D-06 freezes the audience at approval and checks `expected_sms` and `expected_email`. A schedule must not weaken this.
+
+### Options
+- Freeze the audience at approval. Rows get a due time. The existing claim filter holds them.
+- Evaluate the audience at the send time. A scheduler loop creates the rows later.
+
+### Decision
+- **Freeze at approval.** Approval creates all rows in one transaction (D-06, unchanged). `next_attempt_at` of every row is the scheduled time. `ClaimOne` takes only rows with `next_attempt_at <= now()` (D-08), so no scheduler loop and no new state exist.
+- `approvals.scheduled_at` stores the time. NULL input means send now: the insert uses `COALESCE($n, now())`, and `now()` is the transaction start, so the rows and the record hold the same value.
+- **Input.** `POST …/approve` takes the optional `scheduled_local`, `YYYY-MM-DDTHH:MM` (a `datetime-local` value). The backend reads it in `Europe/Istanbul` (D-06). The frontend does no zone math.
+- **Range.** Up to one minute in the past counts as now. More than that, or more than 30 days ahead: `422 invalid_schedule`. A bad format: `400 bad_schedule`. The check runs before the transaction, so a bad value writes nothing.
+- **Consent** is checked again at send time (D-03, D-06, unchanged).
+- **Cancel** before the time moves all rows to `cancelled` (D-06, unchanged). Content stays frozen.
+- **Deadline.** `deadline_at` starts at the first 5xx (D-08). Waiting for the schedule does not use the 15 minute budget.
+- **Display.** The view and the live snapshot carry `scheduled_at` (UTC). The dashboard shows the time in Istanbul until it passes.
+
+### Why
+- The audience that the marketer approved is the audience that gets the message. D-06 and the 409 check keep their meaning.
+- No new component: no scheduler loop, no leader election, no new state.
+- One time zone for the whole app avoids a mismatch between the browser and the server.
+
+### Consequences
+- **Known limitation.** "Last N days" is evaluated at approval, not at the send time. A message scheduled for next week uses today's audience.
+- A user who opts out between approval and send time is protected by the send-time consent check (D-06).
+- A scheduled campaign holds its rows for up to 30 days. Rows count as `pending` on the dashboard.
+- A worker that is down at the due time sends after it starts. There is no "too late" rule.
+- At scale, the rows of a far-future campaign stay in the table and in the claim index (D-10).
+
+### AI contribution
+- AI proposed both options. The owner chose the freeze at approval.
+- AI proposed the 1 minute tolerance and the 30 day horizon. The owner approved the plan that contains them.
 
 ---
 

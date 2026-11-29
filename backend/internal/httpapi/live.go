@@ -31,7 +31,9 @@ type Snapshot struct {
 	Status     string         `json:"campaign_status"`
 	Counts     map[string]int `json:"counts"` // every status of deliveryStatuses, zero filled
 	Total      int            `json:"total"`
-	At         time.Time      `json:"at"`
+	// ScheduledAt is the time when the rows become due (D-13). Not set for a campaign without approval.
+	ScheduledAt *time.Time `json:"scheduled_at,omitempty"`
+	At          time.Time  `json:"at"`
 }
 
 // NewSnapshot builds a snapshot from the GROUP BY status result (delivery.Stats).

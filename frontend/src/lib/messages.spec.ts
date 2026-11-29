@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { ApiError } from '@/api/client'
-import { isStaleError, issueText, warningText } from './messages'
+import { errorText, isStaleError, issueText, warningText } from './messages'
 
 describe('issueText', () => {
   // Every code that the backend can send must have its own text.
@@ -52,5 +52,15 @@ describe('isStaleError', () => {
   it('is false for other errors', () => {
     expect(isStaleError(new ApiError(502, 'llm_error', {}))).toBe(false)
     expect(isStaleError(new Error('version_conflict'))).toBe(false)
+  })
+})
+
+describe('errorText for the schedule', () => {
+  it('has own text for both schedule codes', () => {
+    expect(errorText(new ApiError(400, 'bad_schedule', {}))).toContain('okunamadı')
+    expect(errorText(new ApiError(422, 'invalid_schedule', {}))).toContain('30 günden')
+  })
+  it('does not call a bad schedule a stale campaign', () => {
+    expect(isStaleError(new ApiError(422, 'invalid_schedule', {}))).toBe(false)
   })
 })

@@ -2,7 +2,10 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/ynskaydan/smart-campaign-composer/backend/internal/campaign"
 	"github.com/ynskaydan/smart-campaign-composer/backend/internal/content"
@@ -17,7 +20,7 @@ func TestApprove(t *testing.T) {
 	var gotID int64
 	var gotVersion int32
 	var gotExpected delivery.Counts
-	f := &fakeCampaigns{approve: func(_ context.Context, id int64, v int32, exp delivery.Counts) (campaign.ApproveResult, error) {
+	f := &fakeCampaigns{approve: func(_ context.Context, id int64, v int32, exp delivery.Counts, _ string) (campaign.ApproveResult, error) {
 		gotID, gotVersion, gotExpected = id, v, exp
 		switch v {
 		case 9:
@@ -94,7 +97,7 @@ func TestApprove(t *testing.T) {
 
 func TestApproveBadRequest(t *testing.T) {
 	called := false
-	d := campaignDeps(&fakeCampaigns{approve: func(context.Context, int64, int32, delivery.Counts) (campaign.ApproveResult, error) {
+	d := campaignDeps(&fakeCampaigns{approve: func(context.Context, int64, int32, delivery.Counts, string) (campaign.ApproveResult, error) {
 		called = true
 		return campaign.ApproveResult{}, nil
 	}})
@@ -159,5 +162,58 @@ func TestCancel(t *testing.T) {
 		if rec.Code != tc.code || out["error"] != tc.errCode {
 			t.Errorf("body %s: %d %v, want %d %s", tc.body, rec.Code, out, tc.code, tc.errCode)
 		}
+	}
+}
+
+// Scheduled send (D-13). The handler passes the text through. The service parses it.
+func TestApproveSchedule(t *testing.T) {
+	var got string
+	var err error
+	d := campaignDeps(&fakeCampaigns{approve: func(_ context.Context, id int64, _ int32, _ delivery.Counts, sched string) (campaign.ApproveResult, error) {
+		got = sched
+		if err != nil {
+			return campaign.ApproveResult{}, err
+		}
+		at := time.Date(2026, 12, 1, 13, 0, 0, 0, time.UTC)
+		view := draftView(id)
+		view.Status = campaign.StatusApproved
+		view.ScheduledAt = &at
+		return campaign.ApproveResult{Campaign: view, Warnings: []campaign.Warning{}}, nil
+	}})
+	body := func(extra string) string {
+		return `{"version":1,"expected_sms":1,"expected_email":1` + extra + `}`
+	}
+
+	rec, out := do(t, d, "POST", "/api/campaigns/7/approve", body(`,"scheduled_local":"2026-12-01T16:00"`))
+	c, _ := out["campaign"].(map[string]any)
+	if rec.Code != 200 || got != "2026-12-01T16:00" || c["scheduled_at"] != "2026-12-01T13:00:00Z" {
+		t.Fatalf("%d %v got=%q", rec.Code, out, got)
+	}
+	// No field: the service gets an empty string, which means "send now".
+	if rec, _ := do(t, d, "POST", "/api/campaigns/7/approve", body("")); rec.Code != 200 || got != "" {
+		t.Fatalf("no schedule: code %d got=%q", rec.Code, got)
+	}
+
+	err = campaign.ErrBadSchedule
+	if rec, out := do(t, d, "POST", "/api/campaigns/7/approve", body(`,"scheduled_local":"x"`)); rec.Code != 400 || out["error"] != "bad_schedule" {
+		t.Fatalf("bad schedule: %d %v", rec.Code, out)
+	}
+	err = campaign.ErrInvalidSchedule
+	if rec, out := do(t, d, "POST", "/api/campaigns/7/approve", body(`,"scheduled_local":"2020-01-01T10:00"`)); rec.Code != 422 || out["error"] != "invalid_schedule" {
+		t.Fatalf("invalid schedule: %d %v", rec.Code, out)
+	}
+}
+
+func TestSnapshotScheduledAt(t *testing.T) {
+	s := NewSnapshot(7, "approved", map[string]int{"pending": 2}, time.Unix(0, 0).UTC())
+	b, err := json.Marshal(s)
+	if err != nil || strings.Contains(string(b), "scheduled_at") {
+		t.Fatalf("a snapshot without a schedule has no scheduled_at: %s, %v", b, err)
+	}
+	at := time.Date(2026, 12, 1, 13, 0, 0, 0, time.UTC)
+	s.ScheduledAt = &at
+	b, err = json.Marshal(s)
+	if err != nil || !strings.Contains(string(b), `"scheduled_at":"2026-12-01T13:00:00Z"`) {
+		t.Fatalf("snapshot = %s, %v", b, err)
 	}
 }

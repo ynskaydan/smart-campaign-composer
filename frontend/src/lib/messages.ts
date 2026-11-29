@@ -84,6 +84,8 @@ export function errorText(e: unknown): string {
     case 'not_cancellable': return 'Kampanya zaten iptal edilmiş.'
     case 'no_content': return 'Kampanyanın içeriği yok. Önce içerik üretin.'
     case 'all_empty': return 'Hiçbir kanalda alıcı yok. Kampanya onaylanamaz.'
+    case 'bad_schedule': return 'Gönderim zamanı okunamadı. Tarih ve saati seçin.'
+    case 'invalid_schedule': return 'Gönderim zamanı geçmişte veya 30 günden uzak. Geçerli bir zaman seçin.'
     case 'invalid_discount': return 'İndirim oranı 0 ile 100 arasında olmalı.'
     case 'not_found': return 'Kampanya bulunamadı.'
     case 'too_many_streams': return 'Çok fazla canlı izleme açık. Biraz sonra tekrar deneyin.'

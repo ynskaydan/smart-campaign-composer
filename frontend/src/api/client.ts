@@ -88,9 +88,11 @@ export const api = {
   editContent: (id: number, version: number, c: {
     sms_text: string; email_subject: string; email_body: string; discount_percent: number
   }) => request<Campaign>('PUT', `/api/campaigns/${id}/content`, { version, ...c }),
-  approve: (id: number, version: number, expected: Counts) =>
+  // scheduledLocal is "YYYY-MM-DDTHH:mm" in Europe/Istanbul. Without it the campaign sends now (D-13).
+  approve: (id: number, version: number, expected: Counts, scheduledLocal?: string) =>
     request<ApproveResult>('POST', `/api/campaigns/${id}/approve`, {
       version, expected_sms: expected.sms, expected_email: expected.email,
+      ...(scheduledLocal ? { scheduled_local: scheduledLocal } : {}),
     }),
   cancel: (id: number, version: number) =>
     request<{ campaign: Campaign }>('POST', `/api/campaigns/${id}/cancel`, { version }),

@@ -88,7 +88,7 @@ func TestApproveCreatesRows(t *testing.T) {
 	want := audience(t, tx)
 	wantCounts(t, want, 2, 3)
 
-	res, err := s.Approve(ctx, v.ID, v.Version, want)
+	res, err := s.Approve(ctx, v.ID, v.Version, want, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +144,7 @@ func TestApproveNoContent(t *testing.T) {
 		t.Fatalf("content_source = %v, %v: the fixture is not a new draft", src, err)
 	}
 
-	_, err := s.Approve(context.Background(), v.ID, v.Version, audience(t, tx))
+	_, err := s.Approve(context.Background(), v.ID, v.Version, audience(t, tx), "")
 	if !errors.Is(err, campaign.ErrNoContent) {
 		t.Fatalf("err = %v, want ErrNoContent", err)
 	}
@@ -160,7 +160,7 @@ func TestApproveCountMismatchRollsBack(t *testing.T) {
 	real := audience(t, tx)
 
 	for _, exp := range []delivery.Counts{{SMS: real.SMS + 1, Email: real.Email}, {SMS: real.SMS, Email: real.Email - 1}, {}} {
-		_, err := s.Approve(context.Background(), v.ID, v.Version, exp)
+		_, err := s.Approve(context.Background(), v.ID, v.Version, exp, "")
 		var mm *campaign.CountMismatchError
 		if !errors.As(err, &mm) || mm.Actual != real {
 			t.Fatalf("expected %+v: err = %v, want a mismatch with actual %+v", exp, err, real)
@@ -176,10 +176,10 @@ func TestApproveStaleVersionAndStatus(t *testing.T) {
 	v := draftWithContent(t, s)
 	exp := audience(t, tx)
 
-	if _, err := s.Approve(context.Background(), v.ID, v.Version-1, exp); !errors.Is(err, campaign.ErrConflict) {
+	if _, err := s.Approve(context.Background(), v.ID, v.Version-1, exp, ""); !errors.Is(err, campaign.ErrConflict) {
 		t.Fatalf("stale version: err = %v, want ErrConflict", err)
 	}
-	if _, err := s.Approve(context.Background(), v.ID+999, 0, exp); !errors.Is(err, campaign.ErrNotFound) {
+	if _, err := s.Approve(context.Background(), v.ID+999, 0, exp, ""); !errors.Is(err, campaign.ErrNotFound) {
 		t.Fatalf("unknown id: err = %v, want ErrNotFound", err)
 	}
 	wantUntouched(t, tx, v)
@@ -190,7 +190,7 @@ func TestApproveStaleVersionAndStatus(t *testing.T) {
 	if nr.Status != campaign.StatusNeedsReview {
 		t.Fatalf("fixture status = %s", nr.Status)
 	}
-	if _, err := s.Approve(context.Background(), nr.ID, nr.Version, exp); !errors.Is(err, campaign.ErrNotApprovable) {
+	if _, err := s.Approve(context.Background(), nr.ID, nr.Version, exp, ""); !errors.Is(err, campaign.ErrNotApprovable) {
 		t.Fatalf("needs_review: err = %v, want ErrNotApprovable", err)
 	}
 	wantUntouched(t, tx, nr)
@@ -212,7 +212,7 @@ func TestApproveBlocksWhenLongerNameJoined(t *testing.T) {
 	}
 
 	newUser(t, tx, "Muhammed Abdurrahman Süleyman", "konya") // 29 runes
-	_, err := s.Approve(context.Background(), v.ID, v.Version, audience(t, tx))
+	_, err := s.Approve(context.Background(), v.ID, v.Version, audience(t, tx), "")
 	var blocked *campaign.BlockedError
 	if !errors.As(err, &blocked) || !content.HasBlock(blocked.Issues) {
 		t.Fatalf("err = %v, want BlockedError", err)
@@ -232,7 +232,7 @@ func TestApproveAllChannelsEmpty(t *testing.T) {
 	newUser(t, tx, "Elsewhere", "ankara") // nobody in Konya
 	s := service(tx, &scripted{})
 	v := draftWithContent(t, s)
-	_, err := s.Approve(context.Background(), v.ID, v.Version, delivery.Counts{})
+	_, err := s.Approve(context.Background(), v.ID, v.Version, delivery.Counts{}, "")
 	if !errors.Is(err, campaign.ErrAllEmpty) {
 		t.Fatalf("err = %v, want ErrAllEmpty", err)
 	}
@@ -250,7 +250,7 @@ func TestApproveOneChannelEmptyDropsIt(t *testing.T) {
 	exp := audience(t, tx)
 	wantCounts(t, exp, 0, 2)
 
-	res, err := s.Approve(context.Background(), v.ID, v.Version, exp)
+	res, err := s.Approve(context.Background(), v.ID, v.Version, exp, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -276,15 +276,15 @@ func TestApproveTwice(t *testing.T) {
 	s := service(tx, &scripted{})
 	v := draftWithContent(t, s)
 	exp := audience(t, tx)
-	if _, err := s.Approve(context.Background(), v.ID, v.Version, exp); err != nil {
+	if _, err := s.Approve(context.Background(), v.ID, v.Version, exp, ""); err != nil {
 		t.Fatal(err)
 	}
 	before := len(deliveryRows(t, tx, v.ID))
-	if _, err := s.Approve(context.Background(), v.ID, v.Version, exp); !errors.Is(err, campaign.ErrConflict) {
+	if _, err := s.Approve(context.Background(), v.ID, v.Version, exp, ""); !errors.Is(err, campaign.ErrConflict) {
 		t.Fatalf("second approval: err = %v, want ErrConflict", err)
 	}
 	// Even with the new version the status blocks it.
-	if _, err := s.Approve(context.Background(), v.ID, v.Version+1, exp); !errors.Is(err, campaign.ErrNotApprovable) {
+	if _, err := s.Approve(context.Background(), v.ID, v.Version+1, exp, ""); !errors.Is(err, campaign.ErrNotApprovable) {
 		t.Fatalf("approval of an approved campaign: err = %v, want ErrNotApprovable", err)
 	}
 	if n := len(deliveryRows(t, tx, v.ID)); n != before {
@@ -301,7 +301,7 @@ func TestEditAfterApprovalFails(t *testing.T) {
 	newUser(t, tx, "Ali", "konya")
 	s := service(tx, &scripted{})
 	v := draftWithContent(t, s)
-	res, err := s.Approve(context.Background(), v.ID, v.Version, audience(t, tx))
+	res, err := s.Approve(context.Background(), v.ID, v.Version, audience(t, tx), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -320,7 +320,7 @@ func TestCancel(t *testing.T) {
 	newUser(t, tx, "C", "konya")
 	s := service(tx, &scripted{})
 	v := draftWithContent(t, s)
-	res, err := s.Approve(ctx, v.ID, v.Version, audience(t, tx))
+	res, err := s.Approve(ctx, v.ID, v.Version, audience(t, tx), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -360,7 +360,7 @@ func TestCancel(t *testing.T) {
 		t.Fatalf("unknown id: err = %v, want ErrNotFound", err)
 	}
 	// A cancelled campaign cannot be approved.
-	if _, err := s.Approve(ctx, v.ID, got.Version, audience(t, tx)); !errors.Is(err, campaign.ErrNotApprovable) {
+	if _, err := s.Approve(ctx, v.ID, got.Version, audience(t, tx), ""); !errors.Is(err, campaign.ErrNotApprovable) {
 		t.Fatalf("approve after cancel: err = %v, want ErrNotApprovable", err)
 	}
 }

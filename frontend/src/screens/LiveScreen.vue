@@ -6,6 +6,7 @@ import type { Campaign, Snapshot } from '@/api/types'
 import { campaignStatusLabel, deliveryStatuses, errorText, statusHint, statusLabel, warningText } from '@/lib/messages'
 import { useDraft } from '@/stores/draft'
 import { go } from '@/lib/route'
+import { formatIstanbul } from '@/lib/schedule'
 
 const props = defineProps<{ id: number }>()
 const fmt = new Intl.NumberFormat('tr-TR')
@@ -85,6 +86,10 @@ const rate = computed(() => {
 const ageSeconds = computed(() => (receivedAt.value ? Math.max(0, Math.floor((now.value - receivedAt.value) / 1000)) : 0))
 // A snapshot comes every second. A silent stream can mean a buffering proxy (D-09).
 const slow = computed(() => state.value === 'live' && ageSeconds.value >= 5)
+// Scheduled send (D-13). Before the time, the rows wait. The notice goes away when the time comes.
+const scheduledAt = computed(() => snap.value?.scheduled_at ?? campaign.value?.scheduled_at ?? '')
+const waiting = computed(() =>
+  campaignStatus.value === 'approved' && !!scheduledAt.value && Date.parse(scheduledAt.value) > now.value)
 const canCancel = computed(() => campaignStatus.value === 'approved' && !finished.value && !cancelling.value)
 
 async function cancel() {
@@ -140,6 +145,11 @@ const stateClass = computed(() => (state.value === 'live' && !slow.value ? 'ok' 
           </span>
         </div>
       </div>
+
+      <p v-if="waiting" class="notice info" role="status" data-testid="scheduled">
+        Zamanlandı: {{ formatIstanbul(scheduledAt) }} (İstanbul saati).
+        {{ fmt.format(snap?.counts.pending ?? 0) }} mesaj bekliyor. İptal ederseniz hiçbiri gönderilmez.
+      </p>
 
       <div v-if="!snap" class="muted"><span class="spinner" aria-hidden="true" />İlk veri bekleniyor…</div>
       <template v-else>

@@ -24,9 +24,13 @@ SET status = 'cancelled', version = version + 1, updated_at = now()
 WHERE id = sqlc.arg(id) AND version = sqlc.arg(version) AND status IN ('draft', 'needs_review', 'approved')
 RETURNING *;
 
+-- scheduled_at NULL: send now. now() is the transaction start, so it equals next_attempt_at of the rows (D-13).
 -- name: InsertApproval :exec
-INSERT INTO approvals (campaign_id, approved_by, expected_sms, expected_email)
-VALUES ($1, $2, $3, $4);
+INSERT INTO approvals (campaign_id, approved_by, expected_sms, expected_email, scheduled_at)
+VALUES ($1, $2, $3, $4, COALESCE(sqlc.narg(scheduled_at)::timestamptz, now()));
+
+-- name: GetApprovalSchedule :one
+SELECT scheduled_at FROM approvals WHERE campaign_id = $1;
 
 -- SaveContent changes campaign content. D-06: version check, editable status, version + 1.
 -- 0 rows: stale version or not editable.

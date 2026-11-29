@@ -6,6 +6,7 @@ import IssueList from '@/components/IssueList.vue'
 import MessagePreview from '@/components/MessagePreview.vue'
 import { errorText, isStaleError, warningText } from '@/lib/messages'
 import { go } from '@/lib/route'
+import { SCHEDULE_ZONE_LABEL, istanbulInputNow } from '@/lib/schedule'
 import { useDraft } from '@/stores/draft'
 
 const props = defineProps<{ id: number }>()
@@ -22,6 +23,10 @@ const error = ref('')
 const stale = ref(false) // the campaign changed elsewhere. Reload is needed.
 const tone = ref<'block' | 'warning'>('block')
 const blocked = ref<Issue[]>([])
+// Scheduled send (D-13). The time is a local Istanbul time. The backend parses it.
+const sendMode = ref<'now' | 'later'>('now')
+const scheduledLocal = ref('')
+const minLocal = ref(istanbulInputNow())
 let ctrl: AbortController | null = null
 
 onMounted(load)
@@ -62,7 +67,9 @@ const issueWarnings = computed(() => (campaign.value?.issues ?? []).filter((i) =
 const hasBlock = computed(() => (campaign.value?.issues ?? []).some((i) => i.severity === 'block'))
 const allEmpty = computed(() => !!counts.value && counts.value.sms === 0 && counts.value.email === 0)
 const previewWarnings = computed(() => preview.value?.warnings ?? [])
-const canApprove = computed(() => !busy.value && !stale.value && !hasBlock.value && !allEmpty.value && !!counts.value)
+const needsTime = computed(() => sendMode.value === 'later' && !scheduledLocal.value)
+const canApprove = computed(() =>
+  !busy.value && !stale.value && !hasBlock.value && !allEmpty.value && !!counts.value && !needsTime.value)
 
 // After a mismatch the warnings of the first look can be wrong. The confirmed counts stay the ones from the 409.
 async function refreshWarnings(rule: Campaign['rule']) {
@@ -80,7 +87,9 @@ async function approve() {
   tone.value = 'block'
   blocked.value = []
   try {
-    const res = await api.approve(campaign.value.id, campaign.value.version, counts.value)
+    const res = await api.approve(
+      campaign.value.id, campaign.value.version, counts.value,
+      sendMode.value === 'later' ? scheduledLocal.value : undefined)
     // The live screen shows the warnings of the approval.
     draft.approval = { id: res.campaign.id, warnings: res.warnings }
     go({ name: 'live', id: res.campaign.id })
@@ -157,6 +166,26 @@ async function approve() {
 
     <div class="card"><MessagePreview :content="content" :estimate="campaign.sms_estimate" /></div>
 
+    <div class="card">
+      <h2>Gönderim zamanı</h2>
+      <fieldset class="send-mode">
+        <legend class="sr-only">Gönderim zamanı</legend>
+        <label><input v-model="sendMode" type="radio" value="now" data-testid="mode-now"> Hemen gönder</label>
+        <label><input v-model="sendMode" type="radio" value="later" data-testid="mode-later"> Zamanla</label>
+      </fieldset>
+      <div v-if="sendMode === 'later'" style="margin-top: .5rem">
+        <label for="scheduled-local">Tarih ve saat ({{ SCHEDULE_ZONE_LABEL }})</label>
+        <input
+          id="scheduled-local" v-model="scheduledLocal" type="datetime-local" :min="minLocal"
+          data-testid="scheduled-local" @focus="minLocal = istanbulInputNow()"
+        >
+        <p class="muted small">
+          Alıcı listesi şimdi sabitlenir. Mesajlar seçilen zamanda gönderilir. İzin, gönderim anında tekrar kontrol edilir.
+          En fazla 30 gün sonrası seçilebilir.
+        </p>
+      </div>
+    </div>
+
     <p class="notice info" role="note" data-testid="irreversible">
       Onaydan sonra içerik değişmez. Yalnızca kampanya iptal edilebilir.
     </p>
@@ -164,7 +193,7 @@ async function approve() {
       <button class="btn" type="button" :disabled="busy" @click="go({ name: 'content', id: campaign.id })">İçeriğe dön</button>
       <button class="btn primary" type="button" :disabled="!canApprove" data-testid="approve" @click="approve">
         <span v-if="busy" class="spinner" aria-hidden="true" />
-        Onayla: {{ fmt.format(counts.sms) }} SMS, {{ fmt.format(counts.email) }} e-posta
+        {{ sendMode === 'later' ? 'Zamanla ve onayla' : 'Onayla' }}: {{ fmt.format(counts.sms) }} SMS, {{ fmt.format(counts.email) }} e-posta
       </button>
     </div>
   </template>

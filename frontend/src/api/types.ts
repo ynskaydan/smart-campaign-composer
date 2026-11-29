@@ -72,6 +72,8 @@ export interface Campaign {
   content_source?: 'llm' | 'human'
   issues: Issue[]
   sms_estimate?: SmsEstimate
+  // The time when the rows become due (D-13). RFC 3339, UTC. Set on an approved campaign.
+  scheduled_at?: string
 }
 
 export interface ApproveResult {
@@ -85,6 +87,7 @@ export interface Snapshot {
   counts: Record<string, number>
   total: number
   at: string
+  scheduled_at?: string
 }
 
 // Events of POST /api/campaigns/{id}/content/generate.

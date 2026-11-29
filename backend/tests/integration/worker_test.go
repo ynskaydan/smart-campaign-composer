@@ -221,7 +221,7 @@ func newFixture(t *testing.T, n int, withEmail bool) *fixture {
 		t.Fatal(err)
 	}
 	err = platform.WithTx(ctx, pool, func(tx pgx.Tx) error {
-		_, err := delivery.CreateRows(ctx, tx, fx.cid, fragRows(t, konyaRule()))
+		_, err := delivery.CreateRows(ctx, tx, fx.cid, time.Time{}, fragRows(t, konyaRule()))
 		return err
 	})
 	if err != nil {

@@ -19,7 +19,7 @@ import (
 
 // fakeCampaigns is a fake of the Campaigns interface. Each field is one method.
 type fakeCampaigns struct {
-	approve  func(ctx context.Context, id int64, version int32, expected delivery.Counts) (campaign.ApproveResult, error)
+	approve  func(ctx context.Context, id int64, version int32, expected delivery.Counts, scheduledLocal string) (campaign.ApproveResult, error)
 	cancel   func(ctx context.Context, id int64, version int32) (campaign.View, error)
 	create   func(ctx context.Context, brief string, r segment.Rule) (campaign.View, error)
 	get      func(ctx context.Context, id int64) (campaign.View, error)
@@ -43,8 +43,8 @@ func (f *fakeCampaigns) GenerateContent(ctx context.Context, id int64, v int32, 
 func (f *fakeCampaigns) EditContent(ctx context.Context, id int64, v int32, e campaign.Edit) (campaign.View, error) {
 	return f.edit(ctx, id, v, e)
 }
-func (f *fakeCampaigns) Approve(ctx context.Context, id int64, v int32, exp delivery.Counts) (campaign.ApproveResult, error) {
-	return f.approve(ctx, id, v, exp)
+func (f *fakeCampaigns) Approve(ctx context.Context, id int64, v int32, exp delivery.Counts, sched string) (campaign.ApproveResult, error) {
+	return f.approve(ctx, id, v, exp, sched)
 }
 func (f *fakeCampaigns) Cancel(ctx context.Context, id int64, v int32) (campaign.View, error) {
 	return f.cancel(ctx, id, v)

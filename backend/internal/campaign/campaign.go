@@ -65,17 +65,19 @@ type Service struct {
 // View is a campaign with the validation result of its content.
 // Issues are computed on read in the mode of Source (D-05). They are not stored.
 type View struct {
-	ID       int64                `json:"id"`
-	Brief    string               `json:"brief"`
-	Status   string               `json:"status"`
-	Version  int32                `json:"version"`
-	Rule     segment.Rule         `json:"rule"`
-	RuleText string               `json:"rule_text"`
-	Content  *content.Content     `json:"content"`
-	Source   string               `json:"content_source,omitempty"`
-	Issues   []content.Issue      `json:"issues"`
-	SMS      *content.SMSEstimate `json:"sms_estimate,omitempty"`
-	Limits   content.Limits       `json:"-"`
+	ID      int64  `json:"id"`
+	Brief   string `json:"brief"`
+	Status  string `json:"status"`
+	Version int32  `json:"version"`
+	// ScheduledAt is the time when the rows become due (D-13). Set on an approved campaign.
+	ScheduledAt *time.Time           `json:"scheduled_at,omitempty"`
+	Rule        segment.Rule         `json:"rule"`
+	RuleText    string               `json:"rule_text"`
+	Content     *content.Content     `json:"content"`
+	Source      string               `json:"content_source,omitempty"`
+	Issues      []content.Issue      `json:"issues"`
+	SMS         *content.SMSEstimate `json:"sms_estimate,omitempty"`
+	Limits      content.Limits       `json:"-"`
 }
 
 // Edit is the content that the marketer changes, including discount_percent (D-05).
@@ -277,6 +279,16 @@ func (s *Service) view(ctx context.Context, row store.Campaign, lim *content.Lim
 	}
 	v := View{ID: row.ID, Brief: row.Brief, Status: row.Status, Version: row.Version,
 		Rule: rule, RuleText: segment.Describe(rule), Issues: []content.Issue{}}
+	if row.Status == StatusApproved {
+		at, err := store.New(s.DB).GetApprovalSchedule(ctx, row.ID)
+		if err != nil {
+			return View{}, fmt.Errorf("campaign: get schedule: %w", err)
+		}
+		if at.Valid {
+			t := at.Time.UTC()
+			v.ScheduledAt = &t
+		}
+	}
 	if !row.SmsText.Valid {
 		return v, nil
 	}

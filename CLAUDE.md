@@ -64,6 +64,7 @@ Module rules:
 - NULL `phone_e164` means no recipient on `sms`. NULL `email_norm` means no recipient on `email`. Fan-out skips these users (D-07).
 - A migration on main never changes. Add a new file.
 - Time calculations for segments use `Europe/Istanbul` (D-06).
+- The schedule input `scheduled_local` is parsed in `Europe/Istanbul`. Approval sets `next_attempt_at` of every row. No scheduler loop exists (D-13).
 - The mock LLM is visible: UI banner and `/readyz` flag (D-09).
 - `/api/*` needs `Authorization: Bearer $APP_TOKEN`. An empty token rejects every request. `/healthz` and `/readyz` are open. Compose binds the API to `127.0.0.1`. The api logs a warning when a real key is set and the token is `dev-token` (D-12).
 - The preview API returns warning codes only (`channel_empty`, `all_empty`, `over_half`). The frontend owns the text.

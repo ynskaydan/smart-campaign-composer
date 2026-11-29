@@ -128,4 +128,42 @@ describe('LiveScreen', () => {
     expect(w.get('[data-testid=stream-state]').text()).toBe('Bağlantı: kapalı')
     w.unmount()
   })
+  it('shows the scheduled time until it arrives', async () => {
+    const future = new Date(Date.now() + 3600_000).toISOString()
+    stubFetch({
+      'GET /api/campaigns/7': () => json(200, { ...camp, scheduled_at: future }),
+      'GET /api/campaigns/7/stream': () => stats({ ...snap({ pending: 5 }), scheduled_at: future }),
+    })
+    const w = mount(LiveScreen, { props: { id: 7 } })
+    await flushPromises()
+    const n = w.get('[data-testid=scheduled]').text()
+    expect(n).toContain('Zamanlandı')
+    expect(n).toContain('İstanbul saati')
+    expect(n).toContain('5 mesaj bekliyor')
+    w.unmount()
+  })
+
+  it('shows no scheduled notice when the time has passed or there is none', async () => {
+    const past = new Date(Date.now() - 3600_000).toISOString()
+    stubFetch({
+      'GET /api/campaigns/7': () => json(200, { ...camp, scheduled_at: past }),
+      'GET /api/campaigns/7/stream': () => stats({ ...snap({ pending: 5 }), scheduled_at: past }),
+    })
+    const w = mount(LiveScreen, { props: { id: 7 } })
+    await flushPromises()
+    expect(w.find('[data-testid=scheduled]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('shows no scheduled notice for a cancelled campaign', async () => {
+    const future = new Date(Date.now() + 3600_000).toISOString()
+    stubFetch({
+      'GET /api/campaigns/7': () => json(200, { ...camp, status: 'cancelled', scheduled_at: future }),
+      'GET /api/campaigns/7/stream': () => stats({ ...snap({ cancelled: 5 }), campaign_status: 'cancelled', scheduled_at: future }),
+    })
+    const w = mount(LiveScreen, { props: { id: 7 } })
+    await flushPromises()
+    expect(w.find('[data-testid=scheduled]').exists()).toBe(false)
+    w.unmount()
+  })
 })

@@ -12,6 +12,8 @@ type approveRequest struct {
 	Version       *int32 `json:"version"`
 	ExpectedSMS   *int   `json:"expected_sms"`
 	ExpectedEmail *int   `json:"expected_email"`
+	// ScheduledLocal is empty (send now) or "2006-01-02T15:04" in Europe/Istanbul (D-13).
+	ScheduledLocal string `json:"scheduled_local"`
 }
 
 type cancelRequest struct {
@@ -20,7 +22,7 @@ type cancelRequest struct {
 
 // POST /api/campaigns/{id}/approve (D-06). The body has the version and the counts that the marketer saw.
 // 200 {campaign, warnings}. 409 version_conflict, not_approvable, count_mismatch {actual_sms, actual_email}.
-// 422 no_content, blocked {issues}, all_empty. A failed approval writes nothing.
+// 422 no_content, blocked {issues}, all_empty, invalid_schedule. 400 bad_schedule. A failed approval writes nothing.
 func (s *server) approveCampaign(w http.ResponseWriter, r *http.Request) {
 	id, ok := campaignID(w, r)
 	if !ok {
@@ -33,7 +35,7 @@ func (s *server) approveCampaign(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res, err := s.Campaigns.Approve(r.Context(), id, *req.Version,
-		delivery.Counts{SMS: *req.ExpectedSMS, Email: *req.ExpectedEmail})
+		delivery.Counts{SMS: *req.ExpectedSMS, Email: *req.ExpectedEmail}, req.ScheduledLocal)
 
 	var blocked *campaign.BlockedError
 	var mismatch *campaign.CountMismatchError
@@ -47,6 +49,10 @@ func (s *server) approveCampaign(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnprocessableEntity, "no_content", "")
 	case errors.Is(err, campaign.ErrAllEmpty):
 		writeError(w, http.StatusUnprocessableEntity, "all_empty", "")
+	case errors.Is(err, campaign.ErrBadSchedule):
+		writeError(w, http.StatusBadRequest, "bad_schedule", "")
+	case errors.Is(err, campaign.ErrInvalidSchedule):
+		writeError(w, http.StatusUnprocessableEntity, "invalid_schedule", "")
 	case errors.Is(err, campaign.ErrNotApprovable):
 		writeError(w, http.StatusConflict, "not_approvable", "")
 	case err != nil:

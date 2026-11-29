@@ -27,7 +27,7 @@ Go packages (D-11): `segment` and `content` are pure. They define their own inte
 1. The marketer writes a brief. The LLM returns a rule as JSON. The validator checks it. The compiler turns it into a SQL fragment with placeholders. LLM output never becomes SQL (D-03).
 2. The preview shows audience counts per channel. The backend adds the consent filter (D-03).
 3. The LLM streams SMS and email text. The backend checks facts and length. A failed check gets up to 2 repair attempts, then `needs_review` (D-04, D-05).
-4. The marketer edits and approves. One transaction creates all delivery rows. A count mismatch gives `409` and a rollback (D-06).
+4. The marketer edits and approves. One transaction creates all delivery rows. A count mismatch gives `409` and a rollback (D-06). The marketer can send now or schedule a time (Europe/Istanbul, up to 30 days ahead). The audience is frozen at approval. Rows wait until the time (D-13).
 5. The worker claims rows with a lease. It sends to the provider with a fixed idempotency key. The limiter allows 95 requests/s per channel (D-07, D-08).
 6. The worker writes the outcome with a fenced update (`lease_version`). Consent is checked again at send time (D-02, D-06).
 7. The dashboard reads counts from `GROUP BY status` and receives live updates by SSE (D-02).
@@ -152,11 +152,10 @@ The design is correct at seed scale (a few thousand users). These parts change f
 
 Bonus items not built (`docs/case.md`):
 
-- Scheduled send.
 - A/B variants.
 - Content in the user's language.
 
-Built: the CI pipeline (`.github/workflows/test.yml`).
+Built: the CI pipeline (`.github/workflows/test.yml`) and scheduled send (D-13).
 
 Out of scope (D-12 and "Out of scope" in `DECISIONS.md`). Each one is outside the case and adds complexity without a requirement:
 
@@ -184,6 +183,7 @@ Out of scope (D-12 and "Out of scope" in `DECISIONS.md`). Each one is outside th
 - Nothing limits how often the reaper can release one row. A row whose result write always fails loops. The idempotency key stops a duplicate delivery (D-02).
 - A cancel does not stop messages already in flight (D-06).
 - Email dedupe lowercases ASCII only (`COLLATE "C"`, D-07). Emails that differ only in non-ASCII case, for example `Ç@x.com` and `ç@x.com`, are not duplicates. The seed uses ASCII emails.
+- A scheduled campaign freezes its audience at approval. "Last N days" is evaluated then, not at the send time (D-13).
 
 ## Docs
 

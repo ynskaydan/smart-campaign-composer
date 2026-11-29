@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -12,18 +13,24 @@ import (
 )
 
 // RowsFirstArg is the first placeholder number of the segment fragment that CreateRows takes.
-// $1 is the campaign id. Compile the rule with this value.
-const RowsFirstArg = 2
+// $1 is the campaign id. $2 is the start time. Compile the rule with this value.
+const RowsFirstArg = 3
 
 // insertRowsTemplate is the fan-out (D-07, D-11). {audience} is AudienceQuery. {ch} comes from channelSpecs.
 // The audience function is the same one that the preview count uses. There is no second audience query.
-const insertRowsTemplate = `INSERT INTO deliveries (campaign_id, user_id, channel, recipient, first_name)
-SELECT $1, a.user_id, {ch}, a.recipient, a.first_name FROM ({audience}) a`
+// $2 is the time when the row becomes due. NULL means now (D-13).
+const insertRowsTemplate = `INSERT INTO deliveries (campaign_id, user_id, channel, recipient, first_name, next_attempt_at)
+SELECT $1, a.user_id, {ch}, a.recipient, a.first_name, COALESCE($2::timestamptz, now()) FROM ({audience}) a`
 
 // CreateRows writes one delivery row per recipient and channel in the transaction of the caller.
+// startAt is the time when the rows become due (scheduled send, D-13). The zero time means now.
 // It returns the row count per channel. The fragment must start at $RowsFirstArg.
 // A second call for the same campaign fails: the database rejects the duplicate recipients (D-07).
-func CreateRows(ctx context.Context, tx pgx.Tx, campaignID int64, f segment.Fragment) (Counts, error) {
+func CreateRows(ctx context.Context, tx pgx.Tx, campaignID int64, startAt time.Time, f segment.Fragment) (Counts, error) {
+	var start any // nil is SQL NULL: the statement uses now()
+	if !startAt.IsZero() {
+		start = startAt
+	}
 	var c Counts
 	for _, ch := range channels {
 		audience, args, err := AudienceQuery(ch, f)
@@ -31,7 +38,7 @@ func CreateRows(ctx context.Context, tx pgx.Tx, campaignID int64, f segment.Frag
 			return Counts{}, err
 		}
 		sql := insertRowsSQL(ch, audience)
-		tag, err := tx.Exec(ctx, sql, append([]any{campaignID}, args...)...)
+		tag, err := tx.Exec(ctx, sql, append([]any{campaignID, start}, args...)...)
 		if err != nil {
 			return Counts{}, fmt.Errorf("delivery: create %s rows: %w", ch, err)
 		}

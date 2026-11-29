@@ -84,7 +84,9 @@ func run() error {
 		if err != nil {
 			return httpapi.Snapshot{}, err
 		}
-		return httpapi.NewSnapshot(id, v.Status, counts, time.Now()), nil
+		snap := httpapi.NewSnapshot(id, v.Status, counts, time.Now())
+		snap.ScheduledAt = v.ScheduledAt
+		return snap, nil
 	}, time.Second)
 	liveCtx, stopLive := context.WithCancel(ctx)
 	defer stopLive()
