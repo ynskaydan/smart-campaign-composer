@@ -3,7 +3,10 @@
 
 FROM golang:1.27.4-alpine3.24 AS goose
 ENV CGO_ENABLED=0
-RUN go install github.com/pressly/goose/v3/cmd/goose@v3.30.1
+# Only the postgres driver. The default build compiles every driver (about 140 s, 60 MB).
+# The tags are from cmd/goose/driver_*.go in v3.30.1. This build takes about 14 s and gives 17 MB.
+RUN go install -tags 'no_clickhouse no_libsql no_mssql no_azuresql no_mysql no_sqlite3 no_vertica no_ydb' \
+    github.com/pressly/goose/v3/cmd/goose@v3.30.1
 
 FROM alpine:3.24.4
 COPY --from=goose /go/bin/goose /usr/local/bin/goose
