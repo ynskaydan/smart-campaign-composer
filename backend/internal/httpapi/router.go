@@ -50,6 +50,7 @@ func NewRouter(d Deps) http.Handler {
 	s := &server{d}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", healthz)
+	mux.HandleFunc("GET /health", healthz) // alias: case.md names /health
 	mux.HandleFunc("GET /readyz", s.readyz)
 	if d.Metrics != nil {
 		mux.Handle("GET /metrics", d.Metrics)

@@ -45,6 +45,16 @@ func (Mock) CompleteJSON(ctx context.Context, name, _, user string, _ map[string
 	if m := briefRe.FindStringSubmatch(user); m != nil {
 		brief = m[1] // A repair prompt also holds the previous answer and the errors. Read the brief only.
 	}
+	switch mockTrigger(brief, callSegment) {
+	case triggerRefused:
+		return "", "refusal", mockRefusal, nil
+	case triggerTimeout:
+		// Returns at once. A reviewer does not wait for the real 60 s timeout.
+		return "", "", "", context.DeadlineExceeded
+	case triggerNeedsReview:
+		// A rule that the validator rejects (days over 365), on every attempt. The repair loop runs in full.
+		return `{"result":{"kind":"rule","predicates":[{"type":"abandoned_cart","days":999}]}}`, "end_turn", "", nil
+	}
 	text := strings.ToLower(fold.Replace(brief))
 
 	days := 30

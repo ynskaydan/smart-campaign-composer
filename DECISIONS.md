@@ -558,7 +558,7 @@ The case requires `/metrics`, `/health` and a live delivery dashboard. Setup is 
 ### Decision
 - Prometheus exposition format on `/metrics`. No Prometheus server in compose.
 - Index on `deliveries (campaign_id, status)` for the dashboard `GROUP BY status`.
-- `/healthz` (liveness) and `/readyz` (database check, and a flag when the mock LLM is active).
+- `/healthz` (liveness) and `/readyz` (database check, and a flag when the mock LLM is active). `/health` is an alias of `/healthz`, because `case.md` names `/health`.
 - SSE for the dashboard: no write timeout on the SSE route, heartbeat comments, a full snapshot on reconnect.
 - The frontend reads SSE with `fetch`, not `EventSource`. It reconnects by hand and gets a full snapshot. Done.
 - **Dashboard stream.** `GET /api/campaigns/{id}/stream` (bearer token, D-12). Event `stats` with a full snapshot: `campaign_id`, `campaign_status`, `counts` (all 7 delivery statuses, zero filled), `total`, `at`. The first event comes at once. Then one event per tick (1 s). A comment line `: ping` every 15 s keeps idle connections open. An unknown campaign gets `404` before the stream starts. The cap is 64 streams (`503` `too_many_streams`). A slow client gets the newest snapshot, not a queue. Each write has a 10 s deadline, because the route has no server write timeout. The route sends codes and counts only.
@@ -568,6 +568,7 @@ The case requires `/metrics`, `/health` and a live delivery dashboard. Setup is 
 - **Metrics.** `deliveries_total{channel,result}` (result: `sent`, `retry`, `failed`, `skipped`), `provider_requests_total{channel,class}` (class: `sent`, `retry`, `rate_limited`, `permanent`), `provider_request_duration_seconds{channel}` and `dispatcher_leader{channel}`. The worker serves `/metrics` and `/healthz` on `WORKER_METRICS_ADDR` (default `:8082`, bound to `127.0.0.1` in compose). The api serves its own `/metrics` (Go and process metrics). Both are open like `/healthz`.
 - **Outcome vs request.** `deliveries_total` counts outcomes of rows. It changes only when the fenced update changes 1 row (D-02), so a stale worker cannot count an outcome. `provider_requests_total` and the duration histogram count HTTP requests. `Worker.handle` records them right after `Sender.Send` returns, before any fenced update and independent of it. The provider client does not know the metrics (D-11). A stale worker did make its request, so the request counter counts it. The outcome counter does not count its result. `TestWorkerLostLeaseChangesNothing` checks both: 2 requests, 1 outcome.
 - The mock LLM shows a visible "MOCK LLM" banner.
+- **Mock failure triggers (owner decision, 2026-11-29).** A fixed marker in the brief makes the mock return `refused`, `needs_review` or a timeout, per call: `[[mock:segment-refused]]`, `[[mock:content-timeout]]` and so on. A reviewer can reach these states without an API key. Only the mock reads markers. README lists them.
 - Failure injection in the mock provider is seedable.
 - **Graceful shutdown:** drain for 10 s, then release the remaining leases. The worker service has `stop_grace_period: 15s`.
 - **Migrations:** a separate `migrate` service. App services use `depends_on: condition: service_completed_successfully`.

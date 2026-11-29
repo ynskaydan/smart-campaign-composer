@@ -15,10 +15,29 @@ Status: skeleton. The services start, but they do not have features yet.
 docker compose up --build
 ```
 
-- API: http://localhost:8080/healthz and `/readyz`. The port is bound to localhost only. Routes under `/api/` need `Authorization: Bearer dev-token` (set `APP_TOKEN` to change it, D-12).
+- API: http://localhost:8080/healthz and `/readyz`. `/health` is an alias of `/healthz`. The port is bound to localhost only. Routes under `/api/` need `Authorization: Bearer dev-token` (set `APP_TOKEN` to change it, D-12).
 - Frontend: http://localhost:5173
 
 No `.env` is necessary. Without an API key, the app will use a mock LLM. When the LLM features exist, copy `.env.example` to `.env` and set `ANTHROPIC_API_KEY` to use the real Claude API.
+
+## Mock LLM triggers
+
+Without an API key the app uses the mock LLM. The UI shows a MOCK LLM banner. To see the error states, put a fixed marker anywhere in the brief. The markers work only with the mock (D-09). The real Claude API ignores them.
+
+| Marker | Step | Result |
+|---|---|---|
+| `[[mock:segment-refused]]` | Brief (segment) | The model refuses. `422 refused` with a reason. |
+| `[[mock:segment-needs-review]]` | Brief (segment) | The rule is invalid on every attempt. After 2 repairs: `422 needs_review`. |
+| `[[mock:segment-timeout]]` | Brief (segment) | `504 llm_timeout`. It returns at once. |
+| `[[mock:content-refused]]` | Content | The stream ends with a `refused` event. |
+| `[[mock:content-needs-review]]` | Content | The SMS is over 160 characters on every attempt. The campaign gets status `needs_review`. |
+| `[[mock:content-timeout]]` | Content | The stream ends with an `llm_timeout` error. It returns at once. |
+
+A segment marker stops the flow at the brief screen. A content marker passes the brief screen and acts on the content step. Example brief:
+
+```text
+Son 30 günde sepetini terk eden İstanbul'daki kullanıcılara %30 indirim hatırlatması gönder. [[mock:content-needs-review]]
+```
 
 ## Seed data
 

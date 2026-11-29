@@ -367,3 +367,30 @@ func TestGenerateTimeoutGives504(t *testing.T) {
 		t.Fatalf("status %d body %s", rec.Code, rec.Body)
 	}
 }
+
+// The mock failure triggers reach the error states over HTTP without an API key (D-09).
+func TestGenerateWithMockTriggers(t *testing.T) {
+	d := testDeps()
+	d.Generate = func(ctx context.Context, brief string) (segment.Result, error) {
+		return segment.Generate(ctx, llm.Mock{}, brief)
+	}
+	tests := []struct {
+		marker  string
+		want    int
+		wantKey string
+		wantVal string
+	}{
+		{"[[mock:segment-refused]]", 422, "error", "refused"},
+		{"[[mock:segment-needs-review]]", 422, "error", "needs_review"},
+		{"[[mock:segment-timeout]]", 504, "error", "llm_timeout"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.marker, func(t *testing.T) {
+			body, _ := json.Marshal(map[string]string{"brief": "Konya'daki sepet terk edenler " + tc.marker})
+			rec, out := post(t, d, "/api/segments/generate", string(body))
+			if rec.Code != tc.want || out[tc.wantKey] != tc.wantVal {
+				t.Fatalf("status %d body %s", rec.Code, rec.Body)
+			}
+		})
+	}
+}

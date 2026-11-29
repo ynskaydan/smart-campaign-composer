@@ -13,6 +13,7 @@ import (
 	"github.com/ynskaydan/smart-campaign-composer/backend/internal/campaign"
 	"github.com/ynskaydan/smart-campaign-composer/backend/internal/content"
 	"github.com/ynskaydan/smart-campaign-composer/backend/internal/delivery"
+	"github.com/ynskaydan/smart-campaign-composer/backend/internal/llm"
 	"github.com/ynskaydan/smart-campaign-composer/backend/internal/segment"
 )
 
@@ -341,5 +342,37 @@ func TestCampaignRoutesNeedToken(t *testing.T) {
 		if rec.Code != 401 {
 			t.Errorf("%s %s: code %d", r[0], r[1], rec.Code)
 		}
+	}
+}
+
+// The mock content triggers reach the SSE error events without an API key (D-09).
+// content needs_review saves a campaign, so the database tests cover it. Here: refused and timeout.
+func TestGenerateContentWithMockTriggers(t *testing.T) {
+	tests := []struct {
+		marker string
+		event  string
+		key    string
+		val    string
+	}{
+		{"[[mock:content-refused]]", "refused", "reason", "Mock LLM: istek reddedildi (tetikleyici: refused)."},
+		{"[[mock:content-timeout]]", "error", "code", "llm_timeout"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.marker, func(t *testing.T) {
+			f := &fakeCampaigns{
+				check: func(context.Context, int64, int32) error { return nil },
+				generate: func(ctx context.Context, _ int64, _ int32, _ string, emit func(content.Event)) (campaign.View, error) {
+					in := content.Input{Brief: "Konya " + tc.marker, RuleText: "Konya", Limits: content.Limits{SMSNameRunes: 29, EmailNameRunes: 29}}
+					_, err := content.Generate(ctx, llm.Mock{}, in, emit)
+					return campaign.View{}, err
+				},
+			}
+			rec, _ := do(t, campaignDeps(f), "POST", "/api/campaigns/1/content/generate", `{"version":0}`)
+			evs := readSSE(t, rec.Body.String())
+			last := evs[len(evs)-1]
+			if last.name != tc.event || last.data[tc.key] != tc.val {
+				t.Fatalf("last event = %s %v", last.name, last.data)
+			}
+		})
 	}
 }
