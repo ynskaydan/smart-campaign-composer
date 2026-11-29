@@ -24,22 +24,34 @@ export const fieldLabel: Record<IssueField, string> = {
   discount_percent: 'İndirim oranı',
 }
 
+// Where the text of an issue sits. Used in "SMS metninde ..." style messages.
+const inField: Record<IssueField, string> = {
+  sms_text: 'SMS metninde',
+  email_subject: 'E-posta konusunda',
+  email_body: 'E-posta gövdesinde',
+  email: 'E-posta konusunda veya gövdesinde',
+  discount_percent: 'İndirim oranında',
+}
+
 // issueText describes one validation issue. discount is the current discount_percent.
+// discount is null when it is not known, for example during a repair attempt. The text then has no number.
 export function issueText(i: Issue, discount: number | null): string {
-  const d = discount ?? '?'
+  const d = discount
+  const where = inField[i.field] ?? i.field
   switch (i.code) {
     case 'empty': return 'Alan boş.'
     case 'too_long':
-      return `Metin çok uzun: ${i.length}/${i.limit} karakter. {{first_name}} en uzun isim uzunluğuyla sayılır.`
+      // The counter above the field counts {{first_name}} as typed. The check uses the longest first name.
+      return `Metin çok uzun. En uzun isimle ${i.length}/${i.limit} karakter olur. Sayaç {{first_name}} yazısını olduğu gibi sayar.`
     case 'unknown_variable': return 'Bilinmeyen değişken. Yalnızca {{first_name}} kullanılabilir.'
     case 'variable_syntax': return 'Değişken yazımı hatalı. {{first_name}} biçiminde yazın.'
     case 'url': return 'Metinde bağlantı, alan adı veya IP adresi var.'
     case 'discount_missing':
-      return i.field === 'email'
-        ? `E-posta konusunda veya gövdesinde indirim oranı yok. %${d} biçiminde yazın.`
-        : `İndirim oranı metinde yok. %${d} biçiminde yazın.`
-    case 'other_percentage': return `Metinde indirim oranından (%${d}) farklı bir yüzde var.`
-    case 'percent_format': return `İndirimi %${d}, ${d}% veya yüzde ${d} biçiminde yazın.`
+      return d === null ? `${where} indirim oranı yok.` : `${where} indirim oranı yok. %${d} biçiminde yazın.`
+    case 'other_percentage':
+      return d === null ? 'Metinde indirim oranından farklı bir yüzde var.' : `Metinde indirim oranından (%${d}) farklı bir yüzde var.`
+    case 'percent_format':
+      return d === null ? 'İndirim oranı geçerli bir biçimde yazılmamış.' : `İndirimi %${d}, ${d}% veya yüzde ${d} biçiminde yazın.`
     case 'discount_not_in_brief': return 'İndirim oranı brief içinde yazan bir yüzde olmalı.'
     case 'invented_discount': return 'Brief içinde yüzde yok. İndirim oranı 0 olmalı ve metinde yüzde olmamalı.'
     case 'discount_range': return 'İndirim oranı 0 ile 100 arasında bir tam sayı olmalı.'

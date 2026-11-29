@@ -1,6 +1,8 @@
 import { flushPromises, mount } from '@vue/test-utils'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Campaign } from '@/api/types'
+import { useDraft } from '@/stores/draft'
 import { json, stubFetch } from '@/test-utils'
 import ApproveScreen from './ApproveScreen.vue'
 
@@ -14,6 +16,10 @@ const camp: Campaign = {
 const preview = (sms: number, email: number, warnings: unknown[] = []) =>
   json(200, { sms, email, consented: { sms: 100, email: 100 }, rule_text: camp.rule_text, warnings })
 
+beforeEach(() => {
+  setActivePinia(createPinia())
+  location.hash = ''
+})
 afterEach(() => vi.unstubAllGlobals())
 
 describe('ApproveScreen', () => {
@@ -29,7 +35,21 @@ describe('ApproveScreen', () => {
     await w.get('[data-testid=approve]').trigger('click')
     await flushPromises()
     expect(calls.find((c) => c.key.endsWith('/approve'))?.body).toEqual({ version: 3, expected_sms: 12, expected_email: 34 })
-    expect(w.find('[data-testid=approved]').exists()).toBe(true)
+    // After the approval the marketer goes to the live dashboard.
+    expect(location.hash).toBe('#/c/7/live')
+  })
+
+  it('keeps the warnings of the approval for the live screen', async () => {
+    stubFetch({
+      'GET /api/campaigns/7': () => json(200, camp),
+      'POST /api/segments/preview': () => preview(12, 34),
+      'POST /api/campaigns/7/approve': () => json(200, { campaign: { ...camp, status: 'approved' }, warnings: [{ code: 'channel_empty', channel: 'sms' }] }),
+    })
+    const w = mount(ApproveScreen, { props: { id: 7 } })
+    await flushPromises()
+    await w.get('[data-testid=approve]').trigger('click')
+    await flushPromises()
+    expect(useDraft().approval).toEqual({ id: 7, warnings: [{ code: 'channel_empty', channel: 'sms' }] })
   })
 
   it('shows the real counts after a count mismatch and asks again', async () => {
@@ -48,7 +68,7 @@ describe('ApproveScreen', () => {
     await flushPromises()
     await w.get('[data-testid=approve]').trigger('click')
     await flushPromises()
-    expect(w.find('[data-testid=approved]').exists()).toBe(false)
+    expect(location.hash).not.toBe('#/c/7/live')
     expect(w.get('[data-testid=count-sms]').text()).toBe('5')
     expect(w.get('[data-testid=approve]').text()).toContain('5 SMS, 6 e-posta')
     expect(w.get('[role=alert]').classes()).toContain('warning')

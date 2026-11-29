@@ -56,6 +56,65 @@ describe('ContentScreen', () => {
     expect(w.text()).toContain('farklı bir yüzde')
   })
 
+  // A stream that sends the given events and stays open. The screen stays in the streaming state.
+  function openStream(events: [string, unknown][]): Response {
+    const enc = new TextEncoder()
+    const text = events.map(([e, d]) => `event: ${e}\ndata: ${JSON.stringify(d)}\n\n`).join('')
+    const body = new ReadableStream<Uint8Array>({ start: (c) => c.enqueue(enc.encode(text)) })
+    return new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+  }
+
+  it('gives the right reason for a closed approval while the model writes', async () => {
+    stubFetch({
+      'GET /api/campaigns/7': () => json(200, base),
+      'POST /api/campaigns/7/content/generate': () => openStream([
+        ['attempt', { attempt: 1 }],
+        ['field', { attempt: 1, field: 'sms_text', text: 'Merhaba' }],
+      ]),
+    })
+    const w = mount(ContentScreen, { props: { id: 7 } })
+    await flushPromises()
+    await vi.waitFor(() => expect(w.text()).toContain('İçerik üretilirken onay kapalı.'))
+    expect(w.text()).not.toContain('Önce düzenlemeyi kaydedin.')
+    w.unmount()
+  })
+
+  it('shows the issues of a repair attempt as Turkish text, not as codes', async () => {
+    stubFetch({
+      'GET /api/campaigns/7': () => json(200, base),
+      'POST /api/campaigns/7/content/generate': () => openStream([
+        ['attempt', { attempt: 1 }],
+        ['issues', { attempt: 1, issues: [
+          { field: 'sms_text', code: 'too_long', severity: 'block', length: 244, limit: 160 },
+          { field: 'sms_text', code: 'discount_missing', severity: 'block' },
+        ] }],
+        ['attempt', { attempt: 2 }],
+      ]),
+    })
+    const w = mount(ContentScreen, { props: { id: 7 } })
+    await flushPromises()
+    await vi.waitFor(() => expect(w.text()).toContain('Onarım denemesi 1/2'))
+    expect(w.text()).toContain('SMS metni. Metin çok uzun.')
+    expect(w.text()).toContain('SMS metninde indirim oranı yok.')
+    expect(w.text()).not.toContain('too_long')
+    expect(w.text()).not.toContain('discount_missing')
+    w.unmount()
+  })
+
+  it('shows one banner for needs_review', async () => {
+    const review: Campaign = {
+      ...base, status: 'needs_review', content, content_source: 'llm',
+      issues: [{ field: 'sms_text', code: 'other_percentage', severity: 'block' }],
+    }
+    stubFetch({ 'GET /api/campaigns/7': () => json(200, review) })
+    const w = mount(ContentScreen, { props: { id: 7 } })
+    await flushPromises()
+    const alerts = w.findAll('[role=alert]')
+    expect(alerts).toHaveLength(1)
+    expect(alerts[0]?.text()).toContain('İnceleme gerekli')
+    expect(alerts[0]?.text()).toContain('yeniden üretin')
+  })
+
   it('restores the saved content when the stream ends without a final event', async () => {
     const saved: Campaign = { ...base, content, content_source: 'llm' }
     stubFetch({

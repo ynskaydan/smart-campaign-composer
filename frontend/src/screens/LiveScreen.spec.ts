@@ -1,6 +1,8 @@
 import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Campaign, Snapshot } from '@/api/types'
+import { useDraft } from '@/stores/draft'
 import { json, stubFetch } from '@/test-utils'
 import LiveScreen from './LiveScreen.vue'
 
@@ -13,13 +15,50 @@ const snap = (c: Partial<Record<string, number>>): Snapshot => {
 }
 const stats = (s: Snapshot) => new Response(`event: stats\ndata: ${JSON.stringify(s)}\n\n`)
 
-beforeEach(() => vi.stubEnv('VITE_APP_TOKEN', 'test-token'))
+beforeEach(() => {
+  vi.stubEnv('VITE_APP_TOKEN', 'test-token')
+  setActivePinia(createPinia())
+})
 afterEach(() => {
   vi.unstubAllGlobals()
   vi.unstubAllEnvs()
 })
 
 describe('LiveScreen', () => {
+  it('labels the stream pill as the connection, not the campaign', async () => {
+    // The stream stays open after the first snapshot. A closed stream would show "yeniden bağlanıyor".
+    const open = () => new Response(new ReadableStream<Uint8Array>({
+      start: (c) => c.enqueue(new TextEncoder().encode(`event: stats\ndata: ${JSON.stringify(snap({ pending: 1 }))}\n\n`)),
+    }))
+    stubFetch({
+      'GET /api/campaigns/7': () => json(200, camp),
+      'GET /api/campaigns/7/stream': open,
+    })
+    const w = mount(LiveScreen, { props: { id: 7 } })
+    await flushPromises()
+    await vi.waitFor(() => expect(w.get('[data-testid=stream-state]').text()).toBe('Bağlantı: canlı'))
+    w.unmount()
+  })
+
+  it('shows the warnings of the approval of this campaign only', async () => {
+    useDraft().approval = { id: 7, warnings: [{ code: 'channel_empty', channel: 'sms' }] }
+    stubFetch({
+      'GET /api/campaigns/7': () => json(200, camp),
+      'GET /api/campaigns/7/stream': () => stats(snap({ pending: 1 })),
+    })
+    const w = mount(LiveScreen, { props: { id: 7 } })
+    await flushPromises()
+    expect(w.text()).toContain('SMS kanalında alıcı yok')
+    w.unmount()
+    // The warnings are shown once. The screen clears them when it closes.
+    expect(useDraft().approval).toBeNull()
+    useDraft().approval = { id: 8, warnings: [{ code: 'channel_empty', channel: 'sms' }] }
+    const w2 = mount(LiveScreen, { props: { id: 7 } })
+    await flushPromises()
+    expect(w2.text()).not.toContain('SMS kanalında alıcı yok')
+    w2.unmount()
+  })
+
   it('shows the counts of the snapshot and the progress', async () => {
     stubFetch({
       'GET /api/campaigns/7': () => json(200, camp),
@@ -86,7 +125,7 @@ describe('LiveScreen', () => {
     const w = mount(LiveScreen, { props: { id: 7 } })
     await flushPromises()
     await vi.waitFor(() => expect(w.text()).toContain('Canlı bağlantı kapandı'))
-    expect(w.get('[data-testid=stream-state]').text()).toBe('Bağlantı kapalı')
+    expect(w.get('[data-testid=stream-state]').text()).toBe('Bağlantı: kapalı')
     w.unmount()
   })
 })

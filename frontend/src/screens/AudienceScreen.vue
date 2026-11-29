@@ -139,12 +139,12 @@ async function next() {
         <div class="count">
           <div class="of">SMS</div>
           <div class="num" data-testid="count-sms">{{ preview ? fmt.format(preview.sms) : '…' }}</div>
-          <div v-if="preview" class="of">{{ fmt.format(preview.consented.sms) }} izinli kullanıcıdan</div>
+          <div v-if="preview" class="of">Kuraldan bağımsız tüm izinli alıcı: {{ fmt.format(preview.consented.sms) }}</div>
         </div>
         <div class="count">
           <div class="of">E-posta</div>
           <div class="num" data-testid="count-email">{{ preview ? fmt.format(preview.email) : '…' }}</div>
-          <div v-if="preview" class="of">{{ fmt.format(preview.consented.email) }} izinli kullanıcıdan</div>
+          <div v-if="preview" class="of">Kuraldan bağımsız tüm izinli alıcı: {{ fmt.format(preview.consented.email) }}</div>
         </div>
       </div>
       <p class="muted small" style="margin-top: .6rem">Aynı telefon veya e-posta tek kez sayılır.</p>

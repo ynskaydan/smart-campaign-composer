@@ -16,6 +16,24 @@ describe('issueText', () => {
   it('uses the discount in the text', () => {
     expect(issueText({ field: 'sms_text', code: 'discount_missing', severity: 'block' }, 30)).toContain('%30')
   })
+  it('names the field of a missing discount', () => {
+    expect(issueText({ field: 'sms_text', code: 'discount_missing', severity: 'block' }, 30)).toContain('SMS metninde')
+    expect(issueText({ field: 'email', code: 'discount_missing', severity: 'block' }, 30)).toContain('E-posta')
+  })
+  it('says that the length uses the longest first name', () => {
+    const t = issueText({ field: 'sms_text', code: 'too_long', severity: 'block', length: 244, limit: 160 }, 30)
+    expect(t).toContain('En uzun isimle 244/160')
+  })
+  it('does not print undefined for a field that it does not know', () => {
+    const t = issueText({ field: 'new_field' as never, code: 'discount_missing', severity: 'block' }, 30)
+    expect(t).not.toContain('undefined')
+  })
+  it('has no placeholder number when the discount is unknown', () => {
+    for (const code of ['discount_missing', 'other_percentage', 'percent_format']) {
+      const t = issueText({ field: 'sms_text', code, severity: 'block' }, null)
+      expect(t).not.toMatch(/%\?|undefined|null/)
+    }
+  })
 })
 
 describe('warningText', () => {

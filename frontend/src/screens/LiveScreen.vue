@@ -3,11 +3,15 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { api, ApiError } from '@/api/client'
 import { watchStats, type StreamState } from '@/api/stats'
 import type { Campaign, Snapshot } from '@/api/types'
-import { campaignStatusLabel, deliveryStatuses, errorText, statusHint, statusLabel } from '@/lib/messages'
+import { campaignStatusLabel, deliveryStatuses, errorText, statusHint, statusLabel, warningText } from '@/lib/messages'
+import { useDraft } from '@/stores/draft'
 import { go } from '@/lib/route'
 
 const props = defineProps<{ id: number }>()
 const fmt = new Intl.NumberFormat('tr-TR')
+const draft = useDraft()
+// The warnings of the approval (for example a dropped channel). They are not lost after the redirect.
+const approvalWarnings = computed(() => (draft.approval?.id === props.id ? draft.approval.warnings : []))
 const TERMINAL = ['sent', 'failed', 'skipped', 'cancelled'] as const
 
 const campaign = ref<Campaign | null>(null)
@@ -43,6 +47,8 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  // The approval warnings are shown once. A later visit must not show them again.
+  if (draft.approval?.id === props.id) draft.approval = null
   ctrl?.abort()
   if (timer) clearInterval(timer)
 })
@@ -103,10 +109,10 @@ async function cancel() {
 
 const stateText = computed(() => {
   switch (state.value) {
-    case 'live': return slow.value ? 'Veri gecikti' : 'Canlı'
-    case 'reconnecting': return 'Yeniden bağlanıyor…'
-    case 'connecting': return 'Bağlanıyor…'
-    default: return 'Bağlantı kapalı'
+    case 'live': return slow.value ? 'Bağlantı: veri gecikti' : 'Bağlantı: canlı'
+    case 'reconnecting': return 'Bağlantı: yeniden bağlanıyor…'
+    case 'connecting': return 'Bağlantı: bağlanıyor…'
+    default: return 'Bağlantı: kapalı'
   }
 })
 const stateClass = computed(() => (state.value === 'live' && !slow.value ? 'ok' : state.value === 'stopped' ? 'block' : 'warning'))
@@ -120,6 +126,7 @@ const stateClass = computed(() => (state.value === 'live' && !slow.value ? 'ok' 
   <div v-else-if="!campaign" class="card"><span class="spinner" aria-hidden="true" />Yükleniyor…</div>
 
   <template v-else>
+    <p v-for="(w, i) in approvalWarnings" :key="i" class="notice warning" role="status">{{ warningText(w) }}</p>
     <div class="card">
       <div class="live-head">
         <div>

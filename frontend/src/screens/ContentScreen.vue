@@ -4,7 +4,7 @@ import { api, ApiError } from '@/api/client'
 import type { Campaign, Content, Issue, IssueField } from '@/api/types'
 import IssueList from '@/components/IssueList.vue'
 import MessagePreview from '@/components/MessagePreview.vue'
-import { errorText, isStaleError } from '@/lib/messages'
+import { errorText, fieldLabel, isStaleError, issueText } from '@/lib/messages'
 import { go } from '@/lib/route'
 
 const props = defineProps<{ id: number }>()
@@ -115,9 +115,6 @@ async function generate(fb: string) {
           campaign.value = ev.data.campaign
           fillForm(ev.data.campaign.content)
           feedback.value = ''
-          if (ev.type === 'needs_review') {
-            notice.value = 'Model, onarım hakkını kullandı ve geçerli içerik üretemedi. Son çıktıyı elle düzeltin veya geri bildirimle yeniden üretin.'
-          }
           break
         case 'refused':
           terminal = true
@@ -203,7 +200,7 @@ const previewContent = computed<Content>(() => ({ ...form }))
       <template v-else>Üretilen içerik doğrulamadan geçmedi. Onarım denemesi {{ attempt - 1 }}/2…</template>
       <button class="btn" type="button" style="margin-left: .75rem" @click="stop">Durdur</button>
       <ul v-if="repair?.length" style="margin-top: .5rem">
-        <li v-for="(i, n) in repair" :key="n">{{ i.field }}: {{ i.code }}</li>
+        <li v-for="(i, n) in repair" :key="n">{{ fieldLabel[i.field] ?? i.field }}. {{ issueText(i, null) }}</li>
       </ul>
     </div>
     <p v-if="notice" class="notice warning" role="status">{{ notice }}</p>
@@ -212,7 +209,7 @@ const previewContent = computed<Content>(() => ({ ...form }))
       <div v-if="stale" class="actions"><button class="btn" type="button" @click="load">Yenile</button></div>
     </div>
     <p v-if="needsReview && !streaming" class="notice block" role="alert">
-      Durum: inceleme gerekli. Engeller kalkana kadar onay kapalıdır.
+      İnceleme gerekli. Model geçerli içerik üretemedi. Engelleri elle düzeltip kaydedin veya geri bildirimle yeniden üretin. Engeller kalkana kadar onay kapalıdır.
     </p>
 
     <div class="grid-2">
@@ -289,7 +286,8 @@ const previewContent = computed<Content>(() => ({ ...form }))
       <button class="btn primary" type="button" :disabled="!canApprove" @click="go({ name: 'approve', id: campaign.id })">
         Onay ekranına geç
       </button>
-      <span v-if="dirty" class="small muted">Önce düzenlemeyi kaydedin.</span>
+      <span v-if="streaming" class="small muted">İçerik üretilirken onay kapalı.</span>
+      <span v-else-if="dirty" class="small muted">Önce düzenlemeyi kaydedin.</span>
       <span v-else-if="hasBlock" class="small muted">Engeller kalkana kadar onay kapalı.</span>
     </div>
   </template>

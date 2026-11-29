@@ -1,26 +1,27 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { api, ApiError } from '@/api/client'
-import type { Campaign, Counts, Issue, Preview, Warning } from '@/api/types'
+import type { Campaign, Counts, Issue, Preview } from '@/api/types'
 import IssueList from '@/components/IssueList.vue'
 import MessagePreview from '@/components/MessagePreview.vue'
 import { errorText, isStaleError, warningText } from '@/lib/messages'
 import { go } from '@/lib/route'
+import { useDraft } from '@/stores/draft'
 
 const props = defineProps<{ id: number }>()
 const fmt = new Intl.NumberFormat('tr-TR')
+const draft = useDraft()
 
 const campaign = ref<Campaign | null>(null)
 const preview = ref<Preview | null>(null)
 // The counts that the marketer confirms. The approval sends them back (D-06).
 const counts = ref<Counts | null>(null)
-const phase = ref<'loading' | 'ready' | 'failed' | 'done'>('loading')
+const phase = ref<'loading' | 'ready' | 'failed'>('loading')
 const busy = ref(false)
 const error = ref('')
 const stale = ref(false) // the campaign changed elsewhere. Reload is needed.
 const tone = ref<'block' | 'warning'>('block')
 const blocked = ref<Issue[]>([])
-const doneWarnings = ref<Warning[]>([])
 let ctrl: AbortController | null = null
 
 onMounted(load)
@@ -80,9 +81,9 @@ async function approve() {
   blocked.value = []
   try {
     const res = await api.approve(campaign.value.id, campaign.value.version, counts.value)
-    campaign.value = res.campaign
-    doneWarnings.value = res.warnings
-    phase.value = 'done'
+    // The live screen shows the warnings of the approval.
+    draft.approval = { id: res.campaign.id, warnings: res.warnings }
+    go({ name: 'live', id: res.campaign.id })
   } catch (e) {
     if (e instanceof ApiError && e.code === 'count_mismatch') {
       // Nothing was written. Show the new counts. The marketer confirms again.
@@ -115,16 +116,6 @@ async function approve() {
       <button class="btn" type="button" @click="go({ name: 'content', id: props.id })">İçeriğe dön</button>
     </div>
   </div>
-
-  <template v-else-if="phase === 'done' && campaign">
-    <div class="notice ok" role="status" data-testid="approved">
-      Kampanya #{{ campaign.id }} onaylandı. Mesajlar kuyruğa alındı.
-    </div>
-    <p v-for="(w, i) in doneWarnings" :key="i" class="notice warning">{{ warningText(w) }}</p>
-    <div class="actions">
-      <button class="btn primary" type="button" @click="go({ name: 'live', id: campaign.id })">Canlı izlemeye geç</button>
-    </div>
-  </template>
 
   <template v-else-if="campaign && content && counts && preview">
     <div v-if="error" class="notice" :class="tone" role="alert">
