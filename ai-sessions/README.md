@@ -250,3 +250,44 @@ My decisions:
 - CI failure: make secrets found 5 matches in git history. I checked
 each one myself: a placeholder in a comment, the local dev token and
 go.sum hashes. No real secret. The fix is in the next commit.
+
+## 09-build-frontend.txt
+
+I built all screens of the campaign flow: brief, audience, content,
+approve and the live dashboard. I asked for one checkpoint after the
+approve screen, and for Playwright screenshots through the Vite proxy
+against docker compose up. Claude looked at about 25 screenshots and
+fixed what was broken.
+
+My decisions:
+- Security review, first part: 1 BLOCK, 6 WARN. I accepted the BLOCK:
+  the frontend port was open to the LAN and could carry a real token in
+  the bundle. Now it binds to 127.0.0.1 and uses the literal dev-token.
+  I accepted WARN 3: a late page load could start a paid LLM call that
+  nothing could stop. I skipped the warnings where the worst result is
+  a 409 that the system already handles.
+- I added vite build to make lint. vue-tsc had passed on a broken
+  template.
+- Dashboard review: 0 BLOCK, 6 WARN. I accepted three: a stream leak
+  that could fill the 64-stream limit, an error hidden behind a
+  "waiting for data" spinner, and a green "done" badge when rows had
+  failed. I skipped the rest: our own API sends the data.
+- I kept the Vite dev server, not a static build. Both streams pass
+  through its proxy. A static build needs an nginx SSE config, which is
+  a new risk.
+- Docker broke on a full disk. I purged everything and asked Claude to
+  report the next run as a fresh-start check. The stack came up from
+  zero: migrate, seed, both databases, make test and make lint pass.
+- The first build took 9.5 minutes. I asked Claude to find the cause.
+  It found one clear win: goose compiled every database driver, and
+  postgres only cuts that step from 139 s to 14 s. The other
+  measurements were noisy, so I stopped the work and kept only the
+  goose change.
+
+What Claude caught: a template error that the type check missed, a
+send rate of "807/s" after a cancel (the bulk cancel counted as sends),
+and an old stream snapshot that hid a confirmed cancel.
+
+What went wrong: I ran a requirements audit in a second session in the
+same folder at the same time. One session found a stash that it did not
+create. Lesson: one session per working tree, or a separate worktree and try to run long command byself, i may enter cycle that won't work. 
