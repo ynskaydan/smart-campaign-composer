@@ -230,7 +230,7 @@
 
   **BLOCK**
 
-  1. /Users/ynskaydan/Desktop/workspace/smart-campaign-composer/docker-compose.y
+  1. [redacted: local path]/smart-campaign-composer/docker-compose.y
   ml:141 and :143. `VITE_APP_TOKEN: ${APP_TOKEN:-dev-token}` is in the frontend
   `environment`, and the frontend port is `5173:5173`.
      - Rules broken: Secrets (no secret value in compose `environment`; no
@@ -240,7 +240,7 @@
      - Vite exposes every `VITE_*` variable to browser code through
   `import.meta.env`. The comment at line 71 says to set a real `APP_TOKEN` in
   `.env`.
-     - `getToken()` in /Users/ynskaydan/Desktop/workspace/smart-campaign-compose
+     - `getToken()` in [redacted: local path]/smart-campaign-compose
   r/frontend/src/api/client.ts:10-16 falls back to that value.
      - Scenario:
        1. The owner sets a real `APP_TOKEN` in `.env`.
@@ -256,12 +256,12 @@
 
   **WARN**
 
-  2. /Users/ynskaydan/Desktop/workspace/smart-campaign-composer/frontend/src/api
+  2. [redacted: local path]/smart-campaign-composer/frontend/src/api
   /client.ts:20. `setToken` stores the bearer token in `localStorage`, so it
   persists and any XSS can read it. Impact is low because no `v-html` is used. A
   `sessionStorage` token would limit the exposure.
 
-  3. /Users/ynskaydan/Desktop/workspace/smart-campaign-composer/frontend/src/scr
+  3. [redacted: local path]/smart-campaign-composer/frontend/src/scr
   eens/ContentScreen.vue:55-70 (`load`) and :72-76 (`generate`).
      - `getCampaign` has no abort signal. `ctrl` is created only inside
   `generate`, so `onBeforeUnmount` cannot abort a load that is still pending.
@@ -271,14 +271,14 @@
   This starts an LLM stream that nothing can abort. It spends tokens and can
   write content on the server.
 
-  4. /Users/ynskaydan/Desktop/workspace/smart-campaign-composer/frontend/src/scr
+  4. [redacted: local path]/smart-campaign-composer/frontend/src/scr
   eens/ContentScreen.vue:140-146. After the user presses "Durdur" (the abort),
   the notice says "Kampanyada değişiklik yapılmadı". The server may already have
   saved content and raised `version`. The client keeps the old
   `campaign.version`, so the next save, regenerate or approve gets a `409
   version_conflict`. The message also hides that the server may have changed.
 
-  5. /Users/ynskaydan/Desktop/workspace/smart-campaign-composer/frontend/src/scr
+  5. [redacted: local path]/smart-campaign-composer/frontend/src/scr
   eens/AudienceScreen.vue:55-65 (`refresh`) with :68-76 (`setDays`,
   `toggleCity`).
      - A response from an in-flight preview sets `stale=false`, but the user may
@@ -294,14 +294,14 @@
      - Also, an aborted request's `finally` sets `loading=false` while the new
   request is still running.
 
-  6. /Users/ynskaydan/Desktop/workspace/smart-campaign-composer/frontend/src/scr
+  6. [redacted: local path]/smart-campaign-composer/frontend/src/scr
   eens/ApproveScreen.vue:88. On `count_mismatch`, `Number(e.body.actual_sms)`
   becomes `NaN` if the field is missing. `canApprove` still passes.
   `JSON.stringify` turns `NaN` into `null`, so the next approve sends invalid
   counts and the user sees "NaN" in the UI. The server rejects it, so there is
   no integrity break.
 
-  7. /Users/ynskaydan/Desktop/workspace/smart-campaign-composer/frontend/src/lib
+  7. [redacted: local path]/smart-campaign-composer/frontend/src/lib
   /messages.ts:71-72. For `bad_request`, the UI shows `e.body.message` from the
   API as-is. Vue escapes it, so there is no markup injection. If the backend
   puts internal or parser detail in `message`, it leaks to the user. The

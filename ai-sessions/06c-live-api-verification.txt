@@ -128,7 +128,7 @@
   Where the work is
   - The branch starts from main (397e4e7).
   - The files are in a separate git worktree:
-    /Users/ynskaydan/.claude/jobs/8a3db4ec/tmp/wt.
+    [redacted: local path].claude/jobs/8a3db4ec/tmp/wt.
   - I did not change the main checkout, which has the other session's
     uncommitted work. I did not touch feat/approval-worker. That branch does not
     exist locally yet.
@@ -184,13 +184,13 @@
   Next steps
   - Tell me to commit. I will run make test and security-reviewer first. You can
     also commit it yourself: git -C 
-    /Users/ynskaydan/.claude/jobs/8a3db4ec/tmp/wt commit -am "docs: record live 
+    [redacted: local path].claude/jobs/8a3db4ec/tmp/wt commit -am "docs: record live 
     api verification".
   - Run make test-api again to get the time to the first delta and the discount
     values. Then I will add them to the Verification log.
 
   result: Branch docs/api-verified (uncommitted, in worktree
-  /Users/ynskaydan/.claude/jobs/8a3db4ec/tmp/wt) records the 2026-11-28 live API
+  [redacted: local path].claude/jobs/8a3db4ec/tmp/wt) records the 2026-11-28 live API
   results in DECISIONS.md, logs time to first delta and the discount value in
   the API test, and adds the "Fırsat sınırlı" example to the README.
 
@@ -213,23 +213,23 @@
 
 › Message from security-reviewer
   I found no problems in the uncommitted diff in
-  /Users/ynskaydan/.claude/jobs/8a3db4ec/tmp/wt on branch `docs/api-verified`. I
+  [redacted: local path].claude/jobs/8a3db4ec/tmp/wt on branch `docs/api-verified`. I
   reviewed it with `git diff`. There are no untracked files. As you asked, I
   did not open the main repo folder.
 
   **Files reviewed**
-  - /Users/ynskaydan/.claude/jobs/8a3db4ec/tmp/wt/CLAUDE.md: changes only the
+  - [redacted: local path].claude/jobs/8a3db4ec/tmp/wt/CLAUDE.md: changes only the
   `make test-api` command line, which now gives the last pass date. No invariant
   or forbidden pattern changes.
-  - /Users/ynskaydan/.claude/jobs/8a3db4ec/tmp/wt/DECISIONS.md: changes the "Not
+  - [redacted: local path].claude/jobs/8a3db4ec/tmp/wt/DECISIONS.md: changes the "Not
   verified" lines for D-03 and D-05 and the Verification log rows to
   "Verified", based on the owner run on 2026-11-28. No decision changes. The
   text is consistent with itself. The `text_delta` row correctly says that time
   to first delta and `discount_percent` were not logged in that run.
-  - /Users/ynskaydan/.claude/jobs/8a3db4ec/tmp/wt/README.md: adds urgency claims
+  - [redacted: local path].claude/jobs/8a3db4ec/tmp/wt/README.md: adds urgency claims
   to the list of things the fact check does not cover, with a real example. It
   is documentation only.
-  - /Users/ynskaydan/.claude/jobs/8a3db4ec/tmp/wt/backend/internal/llm/anthropic
+  - [redacted: local path].claude/jobs/8a3db4ec/tmp/wt/backend/internal/llm/anthropic
   _api_test.go: is built only with the `apitest` tag, so `make test` never
   builds it.
     - The time to first delta is measured inside the `onText` callback, only
@@ -283,7 +283,7 @@
   - After the branch is pushed or merged, remove the temporary worktree. It is
     in the job folder, which is deleted with this job. The commit stays on the
     branch. Command: git worktree remove 
-    /Users/ynskaydan/.claude/jobs/8a3db4ec/tmp/wt.
+    [redacted: local path].claude/jobs/8a3db4ec/tmp/wt.
   - Run make test-api again to get the time to the first delta and the discount
     values for the Verification log.
 

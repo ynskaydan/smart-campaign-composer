@@ -353,7 +353,7 @@
   WARN: none.
 
   NOTE:
-  1. /Users/ynskaydan/Desktop/workspace/smart-campaign-composer/backend/internal
+  1. [redacted: local path]/smart-campaign-composer/backend/internal
   /mockprovider/server.go:105-125 (send). `st.begin` inserts a `requests` row
   with result `pending`. If `st.put` then fails, or the second query in `begin`
   fails, `s.fail` answers 500 and `finish` is never called. The row stays
@@ -371,7 +371,7 @@
   waits on the delay with the client's context, and the client timeout frees it.
   No action is needed unless the mock is exposed.
 
-  3. /Users/ynskaydan/Desktop/workspace/smart-campaign-composer/backend/internal
+  3. [redacted: local path]/smart-campaign-composer/backend/internal
   /httpapi/live.go:210-218 (streamCampaign). The 64-stream cap does not limit
   the rate of connects. Every connect runs `live.snapshot` once (`campaigns.Get`
   plus `delivery.Stats`, 5 s timeout) before the cap is useful. A client with a
@@ -600,7 +600,7 @@
 
 ✻ Brewed for 8s · done 1:37 AM
 
-⏺ Saved to /Users/ynskaydan/.claude/settings.json (environment, 
+⏺ Saved to [redacted: local path].claude/settings.json (environment, 
   soft_deny). Run `claude auto-mode config` to see the effective result.
 
 ❯ you can skip notes and commit                                                 
@@ -690,7 +690,7 @@
 ✻ Cogitated for 2s · done 2:05 PM
 
 ❯ /export                                                                       
-  ⎿  Conversation exported to /Users/ynskaydan/Desktop/workspace/smart-campaign-
+  ⎿  Conversation exported to [redacted: local path]/smart-campaign-
      composer/08-mock-provider-dashboard-sse.txt
 
 ❯ oh i checked it but found another thing.                                      
