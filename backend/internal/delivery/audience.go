@@ -3,6 +3,7 @@ package delivery
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -19,8 +20,26 @@ const (
 	Email Channel = "email"
 )
 
+// channels lists every channel, in a fixed order. It is not exported, so no caller can change the fan-out.
+var channels = []Channel{SMS, Email}
+
+// ErrUnknownChannel: a channel value that this package does not know.
+var ErrUnknownChannel = errors.New("delivery: unknown channel")
+
+func unknownChannel(ch Channel) error { return fmt.Errorf("%w %q", ErrUnknownChannel, ch) }
+
 // Counts holds the recipient count per channel.
 type Counts struct{ SMS, Email int }
+
+// Set stores the count of one channel.
+func (c *Counts) Set(ch Channel, n int) {
+	switch ch {
+	case SMS:
+		c.SMS = n
+	case Email:
+		c.Email = n
+	}
+}
 
 // Recipient is one row of the audience query: the kept user of one recipient key.
 type Recipient struct {
@@ -66,11 +85,11 @@ WHERE {col} IS NOT NULL
 ORDER BY {col}, u.id`
 
 // AudienceQuery returns the audience query of a channel with the arguments of the fragment.
-// The fan-out will wrap it in INSERT ... SELECT (D-11).
+// CreateRows wraps it in INSERT ... SELECT (D-11).
 func AudienceQuery(ch Channel, f segment.Fragment) (string, []any, error) {
 	spec, ok := channelSpecs[ch]
 	if !ok {
-		return "", nil, fmt.Errorf("delivery: unknown channel %q", ch)
+		return "", nil, unknownChannel(ch)
 	}
 	sql := strings.NewReplacer(
 		"{col}", spec.column,
@@ -92,29 +111,28 @@ func MaxFirstNameRunes(ctx context.Context, q Querier, f segment.Fragment) (Coun
 	return aggregate(ctx, q, f, aggMaxName)
 }
 
-// Fixed aggregate fragments over the audience subquery a. No request value reaches them.
+// aggregateExpr is a fixed aggregate over the audience subquery a.
+// The type is unexported and only the constants below have it, so no request value can reach the SQL text.
+type aggregateExpr string
+
 const (
-	aggCount   = "count(*)"
-	aggMaxName = "coalesce(max(char_length(a.first_name)), 0)"
+	aggCount   aggregateExpr = "count(*)"
+	aggMaxName aggregateExpr = "coalesce(max(char_length(a.first_name)), 0)"
 )
 
 // aggregate runs one fixed aggregate over the audience query of each channel.
-func aggregate(ctx context.Context, q Querier, f segment.Fragment, agg string) (Counts, error) {
+func aggregate(ctx context.Context, q Querier, f segment.Fragment, agg aggregateExpr) (Counts, error) {
 	var c Counts
-	for _, ch := range []Channel{SMS, Email} {
+	for _, ch := range channels {
 		sql, args, err := AudienceQuery(ch, f)
 		if err != nil {
 			return Counts{}, err
 		}
 		var n int
-		if err := q.QueryRow(ctx, "SELECT "+agg+" FROM ("+sql+") a", args...).Scan(&n); err != nil {
+		if err := q.QueryRow(ctx, "SELECT "+string(agg)+" FROM ("+sql+") a", args...).Scan(&n); err != nil {
 			return Counts{}, fmt.Errorf("delivery: %s %s: %w", agg, ch, err)
 		}
-		if ch == SMS {
-			c.SMS = n
-		} else {
-			c.Email = n
-		}
+		c.Set(ch, n)
 	}
 	return c, nil
 }

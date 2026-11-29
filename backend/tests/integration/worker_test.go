@@ -278,9 +278,10 @@ func waitFor(t *testing.T, timeout time.Duration, what string, cond func() bool)
 // ---- running a worker ----
 
 type workerOpts struct {
-	drain time.Duration
-	pool  int
-	rand  func() float64
+	drain     time.Duration
+	pool      int
+	rand      func() float64
+	dbTimeout time.Duration
 }
 
 type runningWorker struct {
@@ -302,6 +303,7 @@ func startWorker(t *testing.T, fx *fixture, prov *fakeProv, rec delivery.Recorde
 		LeaderRetry: 100 * time.Millisecond,
 		ReapEvery:   100 * time.Millisecond,
 		Drain:       o.drain,
+		DBTimeout:   o.dbTimeout,
 		Rand:        o.rand,
 	})
 	ctx, cancel := context.WithCancel(context.Background())
@@ -565,6 +567,31 @@ func TestWorkerLostLeaseChangesNothing(t *testing.T) {
 	// because the stale worker did make its request.
 	if got := rec.requestCount("sms", "sent"); got != 2 {
 		t.Fatalf("provider_requests sent = %d, want 2 (the stale request was made)", got)
+	}
+}
+
+// The time limit of the database calls does not run during the send. A send that is slower than the limit
+// must still be written (D-02). Without this the write fails and the row waits for the reaper.
+func TestWorkerSlowSendDoesNotUseUpTheWriteTimeout(t *testing.T) {
+	fx := newFixture(t, 1, false)
+	key := fx.key(fx.users[0], "sms")
+	release := make(chan struct{})
+	prov := newFakeProv(t, func(int, provReq) response { return response{Status: 200, Block: release} })
+	rec := newRecorder()
+	const dbTimeout = 300 * time.Millisecond
+	startWorker(t, fx, prov, rec, workerOpts{dbTimeout: dbTimeout})
+	waitFor(t, 10*time.Second, "request in flight", func() bool { return prov.keyCount(key) == 1 })
+
+	time.Sleep(2 * dbTimeout) // lower bound: the time limit that the handler had before the send is over
+	close(release)
+	waitFor(t, 10*time.Second, "row sent", func() bool { return fx.stats(t)["sent"] == 1 })
+
+	s := stateOf(t, fx.pool, fx.rowID(t, fx.users[0], "sms"))
+	if s.Status != "sent" || s.LeaseVersion != 1 || s.Attempts != 1 {
+		t.Fatalf("state = %+v, want sent, lease_version 1, attempts 1 (one claim, no reaper release)", s)
+	}
+	if rec.count("sms", "sent") != 1 {
+		t.Fatalf("sent counter = %d, want 1", rec.count("sms", "sent"))
 	}
 }
 

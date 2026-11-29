@@ -57,6 +57,22 @@ type ApproveResult struct {
 	Warnings []Warning `json:"warnings"`
 }
 
+// lockAt locks the campaign row and checks the version the caller saw (D-06).
+// ErrNotFound: no row. ErrConflict: the version changed.
+func lockAt(ctx context.Context, q *store.Queries, id int64, version int32) (store.Campaign, error) {
+	row, err := q.LockCampaign(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return store.Campaign{}, ErrNotFound
+	}
+	if err != nil {
+		return store.Campaign{}, fmt.Errorf("campaign: lock: %w", err)
+	}
+	if row.Version != version {
+		return store.Campaign{}, ErrConflict
+	}
+	return row, nil
+}
+
 // Approve creates all delivery rows in one transaction (D-06, D-11).
 // Any error rolls the transaction back. Nothing is written then.
 // Order: lock the row, check version and status, check content, validate the content
@@ -65,15 +81,9 @@ func (s *Service) Approve(ctx context.Context, id int64, version int32, expected
 	var res ApproveResult
 	err := platform.WithTx(ctx, s.Tx, func(tx pgx.Tx) error {
 		q := store.New(tx)
-		row, err := q.LockCampaign(ctx, id)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrNotFound
-		}
+		row, err := lockAt(ctx, q, id, version)
 		if err != nil {
-			return fmt.Errorf("campaign: lock: %w", err)
-		}
-		if row.Version != version {
-			return ErrConflict
+			return err
 		}
 		if row.Status != StatusDraft {
 			return ErrNotApprovable
@@ -155,15 +165,9 @@ func (s *Service) Cancel(ctx context.Context, id int64, version int32) (View, er
 	var out store.Campaign
 	err := platform.WithTx(ctx, s.Tx, func(tx pgx.Tx) error {
 		q := store.New(tx)
-		row, err := q.LockCampaign(ctx, id)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrNotFound
-		}
+		row, err := lockAt(ctx, q, id, version)
 		if err != nil {
-			return fmt.Errorf("campaign: lock: %w", err)
-		}
-		if row.Version != version {
-			return ErrConflict
+			return err
 		}
 		if row.Status == StatusCancelled {
 			return ErrNotCancellable

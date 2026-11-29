@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { issueText, warningText } from './messages'
+import { ApiError } from '@/api/client'
+import { isStaleError, issueText, warningText } from './messages'
 
 describe('issueText', () => {
   // Every code that the backend can send must have its own text.
@@ -21,5 +22,17 @@ describe('warningText', () => {
   it('names the channel', () => {
     expect(warningText({ code: 'channel_empty', channel: 'sms' })).toContain('SMS')
     expect(warningText({ code: 'over_half', channel: 'email' })).toContain('E-posta')
+  })
+})
+
+describe('isStaleError', () => {
+  it('is true for the codes of a changed campaign', () => {
+    for (const code of ['version_conflict', 'not_approvable', 'not_editable']) {
+      expect(isStaleError(new ApiError(409, code, {}))).toBe(true)
+    }
+  })
+  it('is false for other errors', () => {
+    expect(isStaleError(new ApiError(502, 'llm_error', {}))).toBe(false)
+    expect(isStaleError(new Error('version_conflict'))).toBe(false)
   })
 })

@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/ynskaydan/smart-campaign-composer/backend/internal/platform"
 	"github.com/ynskaydan/smart-campaign-composer/backend/internal/store"
 )
 
@@ -29,59 +30,60 @@ func run(ctx context.Context) error {
 	}
 	defer func() { _ = conn.Close(ctx) }() // The seed result is already committed or rolled back.
 
-	tx, err := conn.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit
+	var ds Dataset
+	err = platform.WithTx(ctx, conn, func(tx pgx.Tx) error {
+		// Block a second seed run until this transaction ends.
+		if _, err := tx.Exec(ctx, "LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE"); err != nil {
+			return err
+		}
+		n, err := store.New(tx).CountUsers(ctx)
+		if err != nil {
+			return err
+		}
+		if n > 0 {
+			slog.Info("seed: already seeded", "users", n)
+			return nil
+		}
 
-	// Block a second seed run until this transaction ends.
-	if _, err := tx.Exec(ctx, "LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE"); err != nil {
-		return err
-	}
-	n, err := store.New(tx).CountUsers(ctx)
-	if err != nil {
-		return err
-	}
-	if n > 0 {
-		slog.Info("seed: already seeded", "users", n)
+		now := time.Now().UTC().Truncate(time.Hour)
+		ds = generate(rand.New(rand.NewPCG(42, 1)), now) //nolint:gosec // Seed data must be deterministic. Not a security use.
+
+		if _, err := tx.CopyFrom(ctx, pgx.Identifier{"users"},
+			[]string{"id", "first_name", "last_name", "email", "phone", "city"},
+			pgx.CopyFromSlice(len(ds.Users), func(i int) ([]any, error) {
+				u := ds.Users[i]
+				return []any{u.ID, u.FirstName, u.LastName, u.Email, u.Phone, u.City}, nil
+			})); err != nil {
+			return fmt.Errorf("copy users: %w", err)
+		}
+		if _, err := tx.CopyFrom(ctx, pgx.Identifier{"consents"},
+			[]string{"user_id", "channel", "status"},
+			pgx.CopyFromSlice(len(ds.Consents), func(i int) ([]any, error) {
+				c := ds.Consents[i]
+				return []any{c.UserID, c.Channel, c.Status}, nil
+			})); err != nil {
+			return fmt.Errorf("copy consents: %w", err)
+		}
+		if _, err := tx.CopyFrom(ctx, pgx.Identifier{"events"},
+			[]string{"user_id", "type", "occurred_at"},
+			pgx.CopyFromSlice(len(ds.Events), func(i int) ([]any, error) {
+				e := ds.Events[i]
+				return []any{e.UserID, e.Type, e.OccurredAt}, nil
+			})); err != nil {
+			return fmt.Errorf("copy events: %w", err)
+		}
+		// Users have explicit ids. Move the identity sequence past them.
+		if _, err := tx.Exec(ctx,
+			"SELECT setval(pg_get_serial_sequence('users', 'id'), (SELECT max(id) FROM users))"); err != nil {
+			return err
+		}
 		return nil
-	}
-
-	now := time.Now().UTC().Truncate(time.Hour)
-	ds := generate(rand.New(rand.NewPCG(42, 1)), now) //nolint:gosec // Seed data must be deterministic. Not a security use.
-
-	if _, err := tx.CopyFrom(ctx, pgx.Identifier{"users"},
-		[]string{"id", "first_name", "last_name", "email", "phone", "city"},
-		pgx.CopyFromSlice(len(ds.Users), func(i int) ([]any, error) {
-			u := ds.Users[i]
-			return []any{u.ID, u.FirstName, u.LastName, u.Email, u.Phone, u.City}, nil
-		})); err != nil {
-		return fmt.Errorf("copy users: %w", err)
-	}
-	if _, err := tx.CopyFrom(ctx, pgx.Identifier{"consents"},
-		[]string{"user_id", "channel", "status"},
-		pgx.CopyFromSlice(len(ds.Consents), func(i int) ([]any, error) {
-			c := ds.Consents[i]
-			return []any{c.UserID, c.Channel, c.Status}, nil
-		})); err != nil {
-		return fmt.Errorf("copy consents: %w", err)
-	}
-	if _, err := tx.CopyFrom(ctx, pgx.Identifier{"events"},
-		[]string{"user_id", "type", "occurred_at"},
-		pgx.CopyFromSlice(len(ds.Events), func(i int) ([]any, error) {
-			e := ds.Events[i]
-			return []any{e.UserID, e.Type, e.OccurredAt}, nil
-		})); err != nil {
-		return fmt.Errorf("copy events: %w", err)
-	}
-	// Users have explicit ids. Move the identity sequence past them.
-	if _, err := tx.Exec(ctx,
-		"SELECT setval(pg_get_serial_sequence('users', 'id'), (SELECT max(id) FROM users))"); err != nil {
+	})
+	if err != nil {
 		return err
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return err
+	if ds.Users == nil {
+		return nil // already seeded
 	}
 	slog.Info("seed: done", "users", len(ds.Users), "consents", len(ds.Consents), "events", len(ds.Events))
 	return nil

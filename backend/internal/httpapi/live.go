@@ -208,11 +208,7 @@ func (s *server) streamCampaign(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("X-Accel-Buffering", "no")
-	w.WriteHeader(http.StatusOK)
-	flusher.Flush()
+	startEventStream(w, flusher)
 
 	rc := http.NewResponseController(w)
 	write := func(s string) bool {

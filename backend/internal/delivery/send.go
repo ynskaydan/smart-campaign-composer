@@ -58,6 +58,14 @@ type Sender interface {
 	Send(ctx context.Context, m Message) Outcome
 }
 
+// Delivery results. They are the "result" label of deliveries_total (D-09).
+const (
+	ResultSent    = "sent"
+	ResultRetry   = "retry"
+	ResultFailed  = "failed"
+	ResultSkipped = "skipped"
+)
+
 // Recorder receives the observations of the worker. It is implemented by internal/metrics (D-09).
 //
 //   - Delivered counts the outcome of a row. The worker calls it only when a fenced update changed 1 row (D-02).
@@ -65,7 +73,7 @@ type Sender interface {
 //     happens to the row later: a stale worker did make its request. class is the Outcome kind:
 //     sent, retry, rate_limited, permanent.
 type Recorder interface {
-	Delivered(channel, result string) // result: sent, retry, failed, skipped
+	Delivered(channel, result string) // result: one of the Result constants
 	Request(channel, class string, d time.Duration)
 	Leader(channel string, on bool)
 }

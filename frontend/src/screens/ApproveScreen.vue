@@ -4,7 +4,7 @@ import { api, ApiError } from '@/api/client'
 import type { Campaign, Counts, Issue, Preview, Warning } from '@/api/types'
 import IssueList from '@/components/IssueList.vue'
 import MessagePreview from '@/components/MessagePreview.vue'
-import { errorText, warningText } from '@/lib/messages'
+import { errorText, isStaleError, warningText } from '@/lib/messages'
 import { go } from '@/lib/route'
 
 const props = defineProps<{ id: number }>()
@@ -95,7 +95,7 @@ async function approve() {
       error.value = 'İçerik doğrulamadan geçmedi. Onay yapılmadı.'
     } else {
       error.value = errorText(e)
-      stale.value = e instanceof ApiError && ['version_conflict', 'not_approvable', 'not_editable'].includes(e.code)
+      stale.value = isStaleError(e)
     }
   } finally {
     busy.value = false

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -49,12 +50,12 @@ type editContentRequest struct {
 func (s *server) createCampaign(w http.ResponseWriter, r *http.Request) {
 	var req createCampaignRequest
 	if err := decodeBody(w, r, &req); err != nil || req.Rule == nil {
-		writeError(w, http.StatusBadRequest, "bad_request", "Geçersiz istek gövdesi.")
+		badBody(w)
 		return
 	}
 	brief := strings.TrimSpace(req.Brief)
 	if n := utf8.RuneCountInString(brief); n == 0 || n > content.MaxBriefRunes {
-		writeError(w, http.StatusBadRequest, "bad_request", "Brief 1 ile 2000 karakter arasında olmalı.")
+		writeError(w, http.StatusBadRequest, "bad_request", briefLimitMessage(content.MaxBriefRunes))
 		return
 	}
 	v, err := s.Campaigns.Create(r.Context(), brief, *req.Rule)
@@ -93,12 +94,12 @@ func (s *server) generateContent(w http.ResponseWriter, r *http.Request) {
 	}
 	var req generateContentRequest
 	if err := decodeBody(w, r, &req); err != nil || req.Version == nil {
-		writeError(w, http.StatusBadRequest, "bad_request", "Geçersiz istek gövdesi.")
+		badBody(w)
 		return
 	}
 	feedback := strings.TrimSpace(req.Feedback)
 	if utf8.RuneCountInString(feedback) > content.MaxFeedbackRunes {
-		writeError(w, http.StatusBadRequest, "bad_request", "Geri bildirim en fazla 500 karakter olmalı.")
+		writeError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("Geri bildirim en fazla %d karakter olmalı.", content.MaxFeedbackRunes))
 		return
 	}
 	if err := s.Campaigns.CheckEditable(r.Context(), id, *req.Version); err != nil {
@@ -111,11 +112,7 @@ func (s *server) generateContent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("X-Accel-Buffering", "no")
-	w.WriteHeader(http.StatusOK)
-	flusher.Flush()
+	startEventStream(w, flusher)
 	send := func(event string, data any) {
 		b, err := json.Marshal(data)
 		if err != nil {
@@ -173,7 +170,7 @@ func (s *server) editContent(w http.ResponseWriter, r *http.Request) {
 	}
 	var req editContentRequest
 	if err := decodeBody(w, r, &req); err != nil || req.Version == nil || req.DiscountPercent == nil {
-		writeError(w, http.StatusBadRequest, "bad_request", "Geçersiz istek gövdesi.")
+		badBody(w)
 		return
 	}
 	v, err := s.Campaigns.EditContent(r.Context(), id, *req.Version, campaign.Edit{

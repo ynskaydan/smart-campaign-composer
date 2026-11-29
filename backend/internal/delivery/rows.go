@@ -25,7 +25,7 @@ SELECT $1, a.user_id, {ch}, a.recipient, a.first_name FROM ({audience}) a`
 // A second call for the same campaign fails: the database rejects the duplicate recipients (D-07).
 func CreateRows(ctx context.Context, tx pgx.Tx, campaignID int64, f segment.Fragment) (Counts, error) {
 	var c Counts
-	for _, ch := range []Channel{SMS, Email} {
+	for _, ch := range channels {
 		audience, args, err := AudienceQuery(ch, f)
 		if err != nil {
 			return Counts{}, err
@@ -35,11 +35,7 @@ func CreateRows(ctx context.Context, tx pgx.Tx, campaignID int64, f segment.Frag
 		if err != nil {
 			return Counts{}, fmt.Errorf("delivery: create %s rows: %w", ch, err)
 		}
-		if ch == SMS {
-			c.SMS = int(tag.RowsAffected())
-		} else {
-			c.Email = int(tag.RowsAffected())
-		}
+		c.Set(ch, int(tag.RowsAffected()))
 	}
 	return c, nil
 }

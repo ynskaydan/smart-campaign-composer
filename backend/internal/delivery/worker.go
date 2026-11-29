@@ -21,11 +21,9 @@ const (
 	defaultReapEvery   = 5 * time.Second
 	defaultLeaderRetry = 2 * time.Second
 	claimTimeout       = 5 * time.Second
-	dbTimeout          = 10 * time.Second
+	dbTimeout          = 10 * time.Second // default of WorkerConfig.DBTimeout
 	maxErrorRunes      = 500
 )
-
-var channels = []Channel{SMS, Email}
 
 // WorkerConfig configures the worker. Zero values use the defaults.
 type WorkerConfig struct {
@@ -41,6 +39,7 @@ type WorkerConfig struct {
 	IdleWait    time.Duration // wait after an idle claim. Default 500 ms.
 	Drain       time.Duration // time for in-flight sends at shutdown. Default 10 s (D-09).
 	ReapEvery   time.Duration // reaper interval. Default 5 s.
+	DBTimeout   time.Duration // limit of one group of database calls in a handler. Default 10 s.
 	LeaderRetry time.Duration // wait before the next try to become leader. Default 2 s.
 	Now         func() time.Time
 	Rand        func() float64 // jitter source in [0, 1). Tests set a seed.
@@ -73,6 +72,9 @@ func NewWorker(cfg WorkerConfig) *Worker {
 	}
 	if cfg.LeaderRetry <= 0 {
 		cfg.LeaderRetry = defaultLeaderRetry
+	}
+	if cfg.DBTimeout <= 0 {
+		cfg.DBTimeout = dbTimeout
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
@@ -224,39 +226,49 @@ func (w *Worker) reap(ctx context.Context) {
 	}
 }
 
+// dbContext returns a context for one group of database calls. It ignores the cancel of the sends,
+// so a write does not stop because a shutdown started: the row would stay in flight until the lease expires.
+func (w *Worker) dbContext(sendCtx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(sendCtx), w.cfg.DBTimeout)
+}
+
 // handle sends one claimed row and writes the result with the fenced update.
 func (w *Worker) handle(sendCtx context.Context, row store.Delivery) {
 	ch := Channel(row.Channel)
 	lease := Lease{ID: row.ID, Version: row.LeaseVersion}
-	// Writes must not stop because a shutdown started: the row would stay in flight until the lease expires.
-	dbCtx, cancel := context.WithTimeout(context.WithoutCancel(sendCtx), dbTimeout)
-	defer cancel()
 	defer w.held.remove(lease)
 
-	c, err := w.campaign(dbCtx, row.CampaignID)
+	// The checks before the send have their own time limit. The write after the send gets a new one,
+	// so a slow send cannot use up the time of the write.
+	preCtx, cancelPre := w.dbContext(sendCtx)
+	defer cancelPre()
+
+	c, err := w.campaign(preCtx, row.CampaignID)
 	if err != nil {
 		slog.Error("worker: load campaign, the lease will expire", "delivery", row.ID, "err", err)
 		return
 	}
-	ok, err := ConsentOK(dbCtx, w.cfg.DB, ch, row.UserID, row.Recipient)
+	ok, err := ConsentOK(preCtx, w.cfg.DB, ch, row.UserID, row.Recipient)
 	if err != nil {
 		slog.Error("worker: consent check, the lease will expire", "delivery", row.ID, "err", err)
 		return
 	}
 	if !ok {
-		w.finish(ch, "skipped", lease)(MarkSkipped(dbCtx, w.cfg.DB, lease, "consent withdrawn"))
+		changed, err := MarkSkipped(preCtx, w.cfg.DB, lease, "consent withdrawn")
+		w.settle(ch, ResultSkipped, lease, changed, err)
 		return
 	}
 	msg, err := BuildMessage(ch, c, row.Recipient, row.FirstName, row.IdempotencyKey.String)
 	if err != nil {
-		w.finish(ch, "failed", lease)(MarkFailed(dbCtx, w.cfg.DB, lease, truncate(err.Error())))
+		changed, err := MarkFailed(preCtx, w.cfg.DB, lease, truncate(err.Error()))
+		w.settle(ch, ResultFailed, lease, changed, err)
 		return
 	}
 
 	// D-08: after a 429 is known, no new request starts on the channel until the pause ends.
 	// The check is right before the request. A request that is already on the wire completes.
 	if until, paused := w.limiters[ch].PausedUntil(w.cfg.Now()); paused {
-		switch changed, err := Requeue(dbCtx, w.cfg.DB, lease, until); {
+		switch changed, err := Requeue(preCtx, w.cfg.DB, lease, until); {
 		case err != nil:
 			slog.Error("worker: requeue during a pause, the lease will expire", "delivery", row.ID, "err", err)
 		case !changed:
@@ -275,6 +287,8 @@ func (w *Worker) handle(sendCtx context.Context, row store.Delivery) {
 		return
 	}
 
+	dbCtx, cancelDB := w.dbContext(sendCtx)
+	defer cancelDB()
 	now := w.cfg.Now()
 	failures := int(row.Attempts) + 1
 	var deadline *time.Time
@@ -283,9 +297,14 @@ func (w *Worker) handle(sendCtx context.Context, row store.Delivery) {
 	}
 	switch out.Kind {
 	case Sent:
-		w.finish(ch, "sent", lease)(MarkSent(dbCtx, w.cfg.DB, lease, out.MessageID))
+		if out.Replayed {
+			slog.Info("worker: provider replayed the message, it was delivered before", "delivery", row.ID, "key", row.IdempotencyKey.String)
+		}
+		changed, err := MarkSent(dbCtx, w.cfg.DB, lease, out.MessageID)
+		w.settle(ch, ResultSent, lease, changed, err)
 	case Permanent:
-		w.finish(ch, "failed", lease)(MarkFailed(dbCtx, w.cfg.DB, lease, truncate(out.Err)))
+		changed, err := MarkFailed(dbCtx, w.cfg.DB, lease, truncate(out.Err))
+		w.settle(ch, ResultFailed, lease, changed, err)
 	case RateLimited:
 		// The whole channel pauses, not only this row (D-08).
 		w.limiters[ch].PauseUntil(now.Add(out.RetryAfter))
@@ -297,24 +316,24 @@ func (w *Worker) handle(sendCtx context.Context, row store.Delivery) {
 
 func (w *Worker) retry(ctx context.Context, ch Channel, l Lease, d Decision, out Outcome) {
 	if d.Failed {
-		w.finish(ch, "failed", l)(MarkFailed(ctx, w.cfg.DB, l, truncate("retry budget used up: "+out.Err)))
+		changed, err := MarkFailed(ctx, w.cfg.DB, l, truncate("retry budget used up: "+out.Err))
+		w.settle(ch, ResultFailed, l, changed, err)
 		return
 	}
-	w.finish(ch, "retry", l)(MarkRetry(ctx, w.cfg.DB, l, d.Next, d.StartBudget, truncate(out.Err)))
+	changed, err := MarkRetry(ctx, w.cfg.DB, l, d.Next, d.StartBudget, truncate(out.Err))
+	w.settle(ch, ResultRetry, l, changed, err)
 }
 
-// finish returns the function that takes the result of a fenced update. The counter changes only when
-// exactly one row changed. 0 rows: the lease is lost. Log it, drop the result, change nothing (D-02).
-func (w *Worker) finish(ch Channel, result string, l Lease) func(bool, error) {
-	return func(changed bool, err error) {
-		switch {
-		case err != nil:
-			slog.Error("worker: write result, the lease will expire", "delivery", l.ID, "result", result, "err", err)
-		case !changed:
-			slog.Warn("worker: lease lost, result dropped", "delivery", l.ID, "lease_version", l.Version, "result", result)
-		default:
-			w.cfg.Recorder.Delivered(string(ch), result)
-		}
+// settle takes the result of a fenced update. The counter changes only when exactly one row changed.
+// 0 rows: the lease is lost. Log it, drop the result, change nothing (D-02).
+func (w *Worker) settle(ch Channel, result string, l Lease, changed bool, err error) {
+	switch {
+	case err != nil:
+		slog.Error("worker: write result, the lease will expire", "delivery", l.ID, "result", result, "err", err)
+	case !changed:
+		slog.Warn("worker: lease lost, result dropped", "delivery", l.ID, "lease_version", l.Version, "result", result)
+	default:
+		w.cfg.Recorder.Delivered(string(ch), result)
 	}
 }
 

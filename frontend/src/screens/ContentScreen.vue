@@ -4,7 +4,7 @@ import { api, ApiError } from '@/api/client'
 import type { Campaign, Content, Issue, IssueField } from '@/api/types'
 import IssueList from '@/components/IssueList.vue'
 import MessagePreview from '@/components/MessagePreview.vue'
-import { errorText } from '@/lib/messages'
+import { errorText, isStaleError } from '@/lib/messages'
 import { go } from '@/lib/route'
 
 const props = defineProps<{ id: number }>()
@@ -20,6 +20,7 @@ const attempt = ref(1)
 const repair = ref<Issue[] | null>(null) // issues of the last failed attempt, during a repair
 const notice = ref('')
 const error = ref('')
+const stale = ref(false) // the campaign changed elsewhere. A reload is needed.
 const saving = ref(false)
 let ctrl: AbortController | null = null
 let loadCtrl: AbortController | null = null
@@ -46,6 +47,12 @@ function fillForm(c: Content | null) {
 }
 const runes = (s: string) => [...s].length
 
+// fail shows the error of a failed request. A stale campaign also shows the Refresh button.
+function fail(e: unknown) {
+  error.value = errorText(e)
+  stale.value = isStaleError(e)
+}
+
 onMounted(load)
 onBeforeUnmount(() => {
   loadCtrl?.abort()
@@ -57,6 +64,7 @@ async function load() {
   loadCtrl = new AbortController()
   phase.value = 'loading'
   error.value = ''
+  stale.value = false
   try {
     const c = await api.getCampaign(props.id, loadCtrl.signal)
     if (c.status === 'approved' || c.status === 'cancelled') {
@@ -83,6 +91,7 @@ async function generate(fb: string) {
   repair.value = null
   notice.value = ''
   error.value = ''
+  stale.value = false
   Object.assign(form, { sms_text: '', email_subject: '', email_body: '' })
   let terminal = false
   try {
@@ -117,11 +126,11 @@ async function generate(fb: string) {
           break
         case 'conflict':
           terminal = true
-          error.value = 'Kampanya başka bir yerde değişti. Sayfayı yenileyin.'
+          fail(new ApiError(409, 'version_conflict', {}))
           break
         case 'error':
           terminal = true
-          error.value = errorText(new ApiError(0, ev.data.code, {}))
+          fail(new ApiError(0, ev.data.code, {}))
           fillForm(campaign.value.content)
           break
       }
@@ -134,7 +143,7 @@ async function generate(fb: string) {
     if (e instanceof DOMException && e.name === 'AbortError') {
       notice.value = 'Üretim durduruldu. Kampanyada değişiklik yapılmadı.'
     } else {
-      error.value = errorText(e)
+      fail(e)
     }
     fillForm(campaign.value.content)
   } finally {
@@ -154,6 +163,7 @@ async function save() {
   }
   saving.value = true
   error.value = ''
+  stale.value = false
   notice.value = ''
   try {
     campaign.value = await api.editContent(campaign.value.id, campaign.value.version, {
@@ -161,7 +171,7 @@ async function save() {
     })
     fillForm(campaign.value.content)
   } catch (e) {
-    error.value = errorText(e)
+    fail(e)
   } finally {
     saving.value = false
   }
@@ -199,7 +209,7 @@ const previewContent = computed<Content>(() => ({ ...form }))
     <p v-if="notice" class="notice warning" role="status">{{ notice }}</p>
     <div v-if="error" class="notice block" role="alert">
       {{ error }}
-      <div v-if="/yenileyin/.test(error)" class="actions"><button class="btn" type="button" @click="load">Yenile</button></div>
+      <div v-if="stale" class="actions"><button class="btn" type="button" @click="load">Yenile</button></div>
     </div>
     <p v-if="needsReview && !streaming" class="notice block" role="alert">
       Durum: inceleme gerekli. Engeller kalkana kadar onay kapalıdır.

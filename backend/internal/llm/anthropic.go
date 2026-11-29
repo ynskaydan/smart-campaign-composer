@@ -12,12 +12,12 @@ import (
 // maxTokens is the output ceiling of one call. A segment rule or a message is far smaller.
 const maxTokens = 16000
 
-// Anthropic calls the Messages API with structured outputs (D-03, D-05).
-// A request sends output_config.effort and output_config.format only.
-// It never sends thinking, tools or tool_choice.
 // defaultBaseURL is set in code. ANTHROPIC_BASE_URL in the environment must not redirect the key.
 const defaultBaseURL = "https://api.anthropic.com"
 
+// Anthropic calls the Messages API with structured outputs (D-03, D-05).
+// A request sends output_config.effort and output_config.format only.
+// It never sends thinking, tools or tool_choice.
 type Anthropic struct {
 	client  anthropic.Client
 	model   string
@@ -43,7 +43,6 @@ func NewAnthropic(apiKey, model, baseURL string) *Anthropic {
 var efforts = map[string]anthropic.OutputConfigEffort{
 	"low":    anthropic.OutputConfigEffortLow,
 	"medium": anthropic.OutputConfigEffortMedium,
-	"high":   anthropic.OutputConfigEffortHigh,
 }
 
 // params builds the request. It sends output_config.effort and output_config.format only (D-03, D-05).

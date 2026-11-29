@@ -51,6 +51,13 @@ export function issueText(i: Issue, discount: number | null): string {
   }
 }
 
+// Codes that mean the campaign changed elsewhere. The screen then offers a reload.
+const STALE_CODES = ['version_conflict', 'not_approvable', 'not_editable']
+
+export function isStaleError(e: unknown): boolean {
+  return e instanceof ApiError && STALE_CODES.includes(e.code)
+}
+
 // errorText maps a failed request to text. The API message is not shown for codes that have text here.
 export function errorText(e: unknown): string {
   if (!(e instanceof ApiError)) return 'Beklenmeyen bir hata oluştu.'

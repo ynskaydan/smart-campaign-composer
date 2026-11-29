@@ -24,12 +24,12 @@ type previewRequest struct {
 func (s *server) generateSegment(w http.ResponseWriter, r *http.Request) {
 	var req generateRequest
 	if err := decodeBody(w, r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "bad_request", "Geçersiz istek gövdesi.")
+		badBody(w)
 		return
 	}
 	brief := strings.TrimSpace(req.Brief)
 	if n := utf8.RuneCountInString(brief); n == 0 || n > segment.MaxBriefRunes {
-		writeError(w, http.StatusBadRequest, "bad_request", "Brief 1 ile 2000 karakter arasında olmalı.")
+		writeError(w, http.StatusBadRequest, "bad_request", briefLimitMessage(segment.MaxBriefRunes))
 		return
 	}
 
@@ -75,7 +75,7 @@ type channelCounts struct {
 func (s *server) previewSegment(w http.ResponseWriter, r *http.Request) {
 	var req previewRequest
 	if err := decodeBody(w, r, &req); err != nil || req.Rule == nil {
-		writeError(w, http.StatusBadRequest, "bad_request", "Geçersiz istek gövdesi.")
+		badBody(w)
 		return
 	}
 	if errs := segment.Validate(*req.Rule); len(errs) > 0 {

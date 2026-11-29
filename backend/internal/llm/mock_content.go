@@ -27,13 +27,14 @@ func (m Mock) StreamJSON(ctx context.Context, name, _, user string, _ map[string
 	if mm := briefRe.FindStringSubmatch(user); mm != nil {
 		brief = mm[1]
 	}
-	switch mockTrigger(brief, callContent) {
+	trigger := mockTrigger(brief, callContent)
+	switch trigger {
 	case triggerRefused:
 		return "", "refusal", mockRefusal, nil
 	case triggerTimeout:
 		return "", "", "", context.DeadlineExceeded // At once, no wait for the real 90 s timeout.
 	}
-	needsReview := mockTrigger(brief, callContent) == triggerNeedsReview
+	needsReview := trigger == triggerNeedsReview
 
 	// The first percentage of the brief, read with the validator function. Every format it finds works here.
 	discount := 0

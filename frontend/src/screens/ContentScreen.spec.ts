@@ -1,4 +1,4 @@
-import { flushPromises, mount } from '@vue/test-utils'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Campaign } from '@/api/types'
 import { json, sse, stubFetch } from '@/test-utils'
@@ -16,6 +16,10 @@ afterEach(() => {
   vi.unstubAllGlobals()
   vi.unstubAllEnvs()
 })
+
+function findButton(w: VueWrapper, label: string) {
+  return w.findAll('button').find((b) => b.text() === label)
+}
 
 describe('ContentScreen', () => {
   it('starts the generation for a draft without content and fills the fields from the stream', async () => {
@@ -77,6 +81,48 @@ describe('ContentScreen', () => {
     await w.findAll('button').find((b) => b.text() === 'Yeniden üret')!.trigger('click')
     await flushPromises()
     expect(w.text()).toContain('başka bir yerde değişti')
+    expect(findButton(w, 'Yenile')).toBeDefined()
+  })
+
+  it('shows the refresh button for a conflict event of the stream', async () => {
+    const saved: Campaign = { ...base, content, content_source: 'llm' }
+    stubFetch({
+      'GET /api/campaigns/7': () => json(200, saved),
+      'POST /api/campaigns/7/content/generate': () => sse([['conflict', {}]]),
+    })
+    const w = mount(ContentScreen, { props: { id: 7 } })
+    await flushPromises()
+    await findButton(w, 'Yeniden üret')!.trigger('click')
+    await flushPromises()
+    expect(w.text()).toContain('başka bir yerde değişti')
+    expect(findButton(w, 'Yenile')).toBeDefined()
+  })
+
+  it('shows the refresh button for a stale code in an error event of the stream', async () => {
+    const saved: Campaign = { ...base, content, content_source: 'llm' }
+    stubFetch({
+      'GET /api/campaigns/7': () => json(200, saved),
+      'POST /api/campaigns/7/content/generate': () => sse([['error', { code: 'version_conflict' }]]),
+    })
+    const w = mount(ContentScreen, { props: { id: 7 } })
+    await flushPromises()
+    await findButton(w, 'Yeniden üret')!.trigger('click')
+    await flushPromises()
+    expect(findButton(w, 'Yenile')).toBeDefined()
+  })
+
+  it('shows no refresh button for an error that is not a stale campaign', async () => {
+    const saved: Campaign = { ...base, content, content_source: 'llm' }
+    stubFetch({
+      'GET /api/campaigns/7': () => json(200, saved),
+      'POST /api/campaigns/7/content/generate': () => sse([['error', { code: 'llm_error' }]]),
+    })
+    const w = mount(ContentScreen, { props: { id: 7 } })
+    await flushPromises()
+    await findButton(w, 'Yeniden üret')!.trigger('click')
+    await flushPromises()
+    expect(w.text()).toContain('Model şu an yanıt veremiyor')
+    expect(findButton(w, 'Yenile')).toBeUndefined()
   })
 
   it('does not render text as HTML', async () => {

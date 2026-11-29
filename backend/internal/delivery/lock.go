@@ -2,7 +2,6 @@ package delivery
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/jackc/pgx/v5"
 
@@ -33,7 +32,7 @@ type LockQuerier interface {
 func TryLock(ctx context.Context, q LockQuerier, ch Channel) (bool, error) {
 	key := LockKey(ch)
 	if key == 0 {
-		return false, fmt.Errorf("delivery: unknown channel %q", ch)
+		return false, unknownChannel(ch)
 	}
 	return platform.TryAdvisoryLock(ctx, q, LockNamespace, key)
 }

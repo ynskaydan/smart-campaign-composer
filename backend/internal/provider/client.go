@@ -74,7 +74,7 @@ func (c *Client) Send(ctx context.Context, m delivery.Message) delivery.Outcome 
 	case delivery.Email:
 		path, body = "/v1/email", map[string]string{"to": m.To, "subject": m.Subject, "text": m.Text, "html": m.HTML}
 	default:
-		return delivery.Outcome{Kind: delivery.Permanent, Err: fmt.Sprintf("unknown channel %q", m.Channel)}
+		return delivery.Outcome{Kind: delivery.Permanent, Err: fmt.Errorf("%w %q", delivery.ErrUnknownChannel, m.Channel).Error()}
 	}
 	b, err := json.Marshal(body)
 	if err != nil {

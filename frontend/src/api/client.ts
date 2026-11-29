@@ -1,5 +1,5 @@
 import type {
-  ApproveResult, Campaign, ContentEvent, Counts, GeneratedRule, Preview, Rule, Snapshot,
+  ApproveResult, Campaign, ContentEvent, Counts, GeneratedRule, Preview, Rule,
 } from './types'
 import { readEvents } from './sse'
 
@@ -57,17 +57,21 @@ async function fail(res: Response): Promise<never> {
   throw new ApiError(res.status, typeof body.error === 'string' ? body.error : 'http_error', body)
 }
 
-async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
-  let res: Response
+// send runs one fetch. An abort passes through. Any other failure is a network ApiError.
+async function send(path: string, init: RequestInit): Promise<Response> {
   try {
-    res = await fetch(path, {
-      method, signal, headers: headers(body !== undefined),
-      body: body === undefined ? undefined : JSON.stringify(body),
-    })
+    return await fetch(path, init)
   } catch (e) {
     if (e instanceof DOMException && e.name === 'AbortError') throw e
     throw new ApiError(0, 'network', {})
   }
+}
+
+async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  const res = await send(path, {
+    method, signal, headers: headers(body !== undefined),
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
   if (!res.ok) return fail(res)
   return (await res.json()) as T
 }
@@ -96,15 +100,9 @@ export const api = {
   async *generateContent(
     id: number, version: number, feedback: string, signal?: AbortSignal,
   ): AsyncGenerator<ContentEvent> {
-    let res: Response
-    try {
-      res = await fetch(`/api/campaigns/${id}/content/generate`, {
-        method: 'POST', signal, headers: headers(true), body: JSON.stringify({ version, feedback }),
-      })
-    } catch (e) {
-      if (e instanceof DOMException && e.name === 'AbortError') throw e
-      throw new ApiError(0, 'network', {})
-    }
+    const res = await send(`/api/campaigns/${id}/content/generate`, {
+      method: 'POST', signal, headers: headers(true), body: JSON.stringify({ version, feedback }),
+    })
     if (!res.ok) return fail(res)
     for await (const raw of readEvents(res, signal)) {
       try {
@@ -115,12 +113,10 @@ export const api = {
     }
   },
 
-  // streamStats opens the dashboard stream. The dashboard step uses it.
+  // openStream opens the dashboard stream. The live screen reads it (api/stats.ts).
   async openStream(id: number, signal: AbortSignal): Promise<Response> {
     const res = await fetch(`/api/campaigns/${id}/stream`, { headers: headers(false), signal })
     if (!res.ok) return fail(res)
     return res
   },
 }
-
-export type { Snapshot }

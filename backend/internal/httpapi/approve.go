@@ -29,7 +29,7 @@ func (s *server) approveCampaign(w http.ResponseWriter, r *http.Request) {
 	var req approveRequest
 	if err := decodeBody(w, r, &req); err != nil || req.Version == nil ||
 		req.ExpectedSMS == nil || req.ExpectedEmail == nil || *req.ExpectedSMS < 0 || *req.ExpectedEmail < 0 {
-		writeError(w, http.StatusBadRequest, "bad_request", "Geçersiz istek gövdesi.")
+		badBody(w)
 		return
 	}
 	res, err := s.Campaigns.Approve(r.Context(), id, *req.Version,
@@ -64,7 +64,7 @@ func (s *server) cancelCampaign(w http.ResponseWriter, r *http.Request) {
 	}
 	var req cancelRequest
 	if err := decodeBody(w, r, &req); err != nil || req.Version == nil {
-		writeError(w, http.StatusBadRequest, "bad_request", "Geçersiz istek gövdesi.")
+		badBody(w)
 		return
 	}
 	v, err := s.Campaigns.Cancel(r.Context(), id, *req.Version)

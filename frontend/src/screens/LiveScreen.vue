@@ -64,8 +64,8 @@ const total = computed(() => snap.value?.total ?? 0)
 const done = computed(() => (snap.value ? terminalCount(snap.value) : 0))
 const percent = computed(() => (total.value > 0 ? Math.floor((done.value / total.value) * 100) : 0))
 const finished = computed(() => !!snap.value && total.value > 0 && done.value === total.value)
-// A cancel that the api confirmed wins over an older snapshot. Cancel is final.
 const hasFailures = computed(() => (snap.value?.counts.failed ?? 0) > 0)
+// A cancel that the api confirmed wins over an older snapshot. Cancel is final.
 const campaignStatus = computed(() =>
   campaign.value?.status === 'cancelled' ? 'cancelled' : (snap.value?.campaign_status ?? campaign.value?.status ?? ''))
 const cancelled = computed(() => campaignStatus.value === 'cancelled')

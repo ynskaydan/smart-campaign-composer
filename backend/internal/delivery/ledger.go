@@ -22,7 +22,7 @@ type Lease struct {
 func Claim(ctx context.Context, q store.DBTX, ch Channel) (store.Delivery, error) {
 	key := LockKey(ch)
 	if key == 0 {
-		return store.Delivery{}, fmt.Errorf("delivery: unknown channel %q", ch)
+		return store.Delivery{}, unknownChannel(ch)
 	}
 	return store.New(q).ClaimOne(ctx, store.ClaimOneParams{
 		Channel: string(ch),
@@ -105,7 +105,7 @@ func ConsentOK(ctx context.Context, q store.DBTX, ch Channel, userID int64, reci
 	case Email:
 		ok, err = store.New(q).ConsentOKEmail(ctx, store.ConsentOKEmailParams{UserID: userID, Recipient: recipient})
 	default:
-		return false, fmt.Errorf("delivery: unknown channel %q", ch)
+		return false, unknownChannel(ch)
 	}
 	if err != nil {
 		return false, fmt.Errorf("delivery: consent: %w", err)

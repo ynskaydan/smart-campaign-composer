@@ -32,5 +32,5 @@ func BuildMessage(ch Channel, c content.Content, recipient, firstName, key strin
 		return Message{Channel: Email, To: recipient, Subject: content.Render(c.EmailSubject, firstName),
 			Text: text, HTML: b.String(), Key: key}, nil
 	}
-	return Message{}, fmt.Errorf("delivery: unknown channel %q", ch)
+	return Message{}, unknownChannel(ch)
 }

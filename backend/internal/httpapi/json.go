@@ -3,6 +3,7 @@ package httpapi
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -25,6 +26,25 @@ func writeError(w http.ResponseWriter, status int, code, message string) {
 		body["message"] = message
 	}
 	writeJSON(w, status, body)
+}
+
+// badBody answers 400 for a body that is missing, too large, has unknown fields or lacks a required field.
+func badBody(w http.ResponseWriter) {
+	writeError(w, http.StatusBadRequest, "bad_request", "Geçersiz istek gövdesi.")
+}
+
+// briefLimitMessage is the 400 text for a brief with a wrong length. limit is the package constant.
+func briefLimitMessage(limit int) string {
+	return fmt.Sprintf("Brief 1 ile %d karakter arasında olmalı.", limit)
+}
+
+// startEventStream sends the headers of a server-sent event response and flushes them.
+func startEventStream(w http.ResponseWriter, flusher http.Flusher) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+	flusher.Flush()
 }
 
 // decodeBody reads one JSON object. It limits the size and rejects unknown fields and trailing data.

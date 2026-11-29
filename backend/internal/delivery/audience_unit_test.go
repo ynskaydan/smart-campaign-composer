@@ -1,6 +1,8 @@
 package delivery
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -45,5 +47,25 @@ func TestAudienceSelectRejectsUnknownChannel(t *testing.T) {
 		if _, _, err := AudienceQuery(ch, segment.All()); err == nil {
 			t.Errorf("channel %q must fail", ch)
 		}
+	}
+}
+
+func TestCountsSet(t *testing.T) {
+	var c Counts
+	c.Set(SMS, 3)
+	c.Set(Email, 5)
+	c.Set(Channel("fax"), 9) // an unknown channel changes nothing
+	if c != (Counts{SMS: 3, Email: 5}) {
+		t.Fatalf("counts = %+v, want sms 3, email 5", c)
+	}
+}
+
+func TestUnknownChannelUsesOneError(t *testing.T) {
+	_, _, err := AudienceQuery(Channel("fax"), segment.Fragment{SQL: "TRUE"})
+	if !errors.Is(err, ErrUnknownChannel) || !strings.Contains(err.Error(), `"fax"`) {
+		t.Fatalf("err = %v, want ErrUnknownChannel with the channel name", err)
+	}
+	if _, err := TryLock(context.Background(), nil, Channel("fax")); !errors.Is(err, ErrUnknownChannel) {
+		t.Fatalf("TryLock err = %v, want ErrUnknownChannel", err)
 	}
 }
