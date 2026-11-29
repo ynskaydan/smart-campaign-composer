@@ -5,6 +5,7 @@ run:
   timeout: 5m
   build-tags:
     - apitest # lint the real-API tests too
+    - measure # lint the throughput measurement too
 
 linters:
   default: none

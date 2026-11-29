@@ -1,4 +1,4 @@
-.PHONY: up down test test-go test-race test-frontend migrate generate vuln secrets audit test-api lint lint-go lint-frontend
+.PHONY: up down test test-go test-race test-frontend migrate generate vuln secrets audit test-api measure lint lint-go lint-frontend
 
 COMPOSE := docker compose
 SQLC_IMAGE := sqlc/sqlc:1.31.1
@@ -50,6 +50,10 @@ audit:
 test-api:
 	@test -n "$$ANTHROPIC_API_KEY" || { echo "ANTHROPIC_API_KEY is not set" >&2; exit 1; }
 	$(COMPOSE) --profile test run --rm --build --no-deps -e ANTHROPIC_API_KEY test-go go test -tags apitest -count=1 -v -run API ./internal/llm/...
+
+# Throughput of one channel against the mock provider with a 1 s delay, pool 32 and 128 (D-08). It only logs.
+measure:
+	$(COMPOSE) --profile test run --rm --build --no-deps test-go go test -tags measure -count=1 -v -run Measure ./tests/integration/...
 
 # Go: golangci-lint (staticcheck, errcheck, unused, ineffassign, gosec). Frontend: vue-tsc only.
 lint: lint-go lint-frontend

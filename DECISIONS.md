@@ -443,6 +443,9 @@ Queues are at-least-once. A provider timeout is ambiguous: the message may have 
 - **Provider contract.** `POST /v1/sms` with `{to, text}`. `POST /v1/email` with `{to, subject, text, html}`: the email carries the plain-text part and the HTML part. Header `Idempotency-Key`. `200` or `202` with `{message_id}` is sent. `200` with `Idempotent-Replayed: true` is sent. `429` with `Retry-After` pauses the channel (D-08). `5xx`, a timeout, a connection error and a `2xx` without `message_id` are retried with the same key. Every other `4xx` and every `3xx` is a permanent failure. `provider.Client` implements the contract. The mock provider must follow it.
 - A `2xx` without `message_id` is ambiguous: the message may be delivered. The worker retries. The provider replays by key.
 - A `message_id` longer than 255 characters is cut to 255. The message is sent. The id is only stored.
+- **Mock provider.** `internal/mockprovider`. The store has two tables: `messages` (primary key = idempotency key, so one message per key) and `requests` (one row per valid request, with the arrival time before the injected delay). A request with a bad body or without a key gets `400` and is not counted.
+- **Fault injection (seeded, D-09).** The fault of a request is a pure function of `(seed, key, n)`. `n` is the attempt number of the key at the mock. Order and concurrency do not change it. Faults: `429` + `Retry-After` (nothing stored), `503` after the delay (nothing stored), and **lost response**: the mock stores the message, then drops the connection without an answer. A lost response is the ambiguous case of this decision. The retry gets `200` + `Idempotent-Replayed: true`. A client that gives up before the delay ends leaves no message. Env: `MOCK_SEED`, `MOCK_RATE_5XX`, `MOCK_RATE_429`, `MOCK_RATE_LOST`, `MOCK_DELAY_MIN`, `MOCK_DELAY_MAX`, `MOCK_RETRY_AFTER`. Defaults: 5 % `503`, 0.2 % `429`, 1 % lost, delay 50–300 ms. The `429` rate is low on purpose: one `429` pauses the whole channel (D-08).
+- **`GET /v1/stats`** on the mock: `received`, `unique_keys`, `replays`, and counts per result and per channel. No double send means `unique_keys` equals the number of `sent` rows, because the primary key allows one message per key. The compose network only reaches it (no host port): `docker compose exec mockprovider wget -qO- localhost:8081/v1/stats`.
 
 ### Why
 - No retry on a timeout means a lost message. A lost message is worse than a duplicate.
@@ -455,6 +458,7 @@ Queues are at-least-once. A provider timeout is ambiguous: the message may have 
 - Key retention (24 h) is longer than the retry budget (15 min, D-08). A retry always finds its key.
 - Not all real providers support idempotency keys. With such a provider, the duplicate risk is accepted. This is documented.
 - A cloned campaign gets a new key. The same person can receive the same text again.
+- `net/http` treats a request with an `Idempotency-Key` header as replayable. On a reused connection it can repeat the request by itself after a lost response. The worker then sees the replay `200` and not the failure. This is safe because of the key. Tests must not assert the attempt count of a lost response. They assert the provider counters (B6, `TestWorkerLostResponseGetsReplay`).
 
 ### AI contribution
 - AI raised the key definition and the duplicate-vs-lost trade-off. The owner chose at-least-once with an idempotent receiver.
@@ -462,6 +466,7 @@ Queues are at-least-once. A provider timeout is ambiguous: the message may have 
 - AI raised the dedupe tie-break, the consent conflict and normalization. The owner decided all three rules.
 - AI proposed the readable key. The owner accepted it.
 - AI raised key storage in the mock and cross-campaign duplicates. The owner chose the persistent store with 24 h retention and put cross-campaign dedupe out of scope.
+- The owner asked for the B6 test (the provider stores the message, the response is lost, the retry gets a replay) and for `GET /v1/stats`. AI built the mock, the lost-response fault and both. AI found by test and by Go source that `net/http` can repeat the request itself, so the B6 test does not assert `attempts`. AI chose a low default `429` rate, because a `429` every second would keep the channel paused (D-08).
 
 ---
 
@@ -521,6 +526,7 @@ At most 100 msg/s per channel. The mock provider returns 5xx, 429 and delays.
 - Fairness between campaigns is out of scope. One large campaign can use all the capacity.
 - **Lock-loss bound.** After a lock loss the old leader cannot claim. Rows that it already holds finish. The tokens of the old and the new leader come from disjoint time ranges, so any 1 s window holds about 95 + 2 grants. Network jitter moves arrivals. The margin to the contract is 5. `TestWorkerFailover` checks at most 100 requests in any 1 s window at the provider.
 - **Known limitation.** The 429 pause is per process. A new leader does not know the pause of the old one. It gets a 429 and pauses again. The retry time of the row (`now + Retry-After`) limits the effect.
+- **Measured throughput** (`make measure`, mock provider with a fixed 1 s delay, no faults, one channel, 2026-11-29, Docker on the owner's machine). Pool 32: 29.7 requests/s in steady state, 30.5 sends/s overall. Pool 128: 91.4 requests/s in steady state, 86.1 sends/s overall, at most 96 requests in any 1 s window. The rule: sends/s ≈ min(95, pool ÷ latency). With a 1 s latency the default pool of 32 gives about 32 sends/s per channel, below the 95/s limit. A pool of about 100 or more reaches the limit. The default stays 32 (owner decision). The numbers depend on the machine.
 
 ### AI contribution
 - The owner designed the token bucket, the global scope, the retry counting, the backoff and the error classes.
@@ -555,6 +561,8 @@ The case requires `/metrics`, `/health` and a live delivery dashboard. Setup is 
 - `/healthz` (liveness) and `/readyz` (database check, and a flag when the mock LLM is active).
 - SSE for the dashboard: no write timeout on the SSE route, heartbeat comments, a full snapshot on reconnect.
 - The frontend reads SSE with `fetch`, not `EventSource`. It reconnects by hand and gets a full snapshot (planned, frontend step).
+- **Dashboard stream.** `GET /api/campaigns/{id}/stream` (bearer token, D-12). Event `stats` with a full snapshot: `campaign_id`, `campaign_status`, `counts` (all 7 delivery statuses, zero filled), `total`, `at`. The first event comes at once. Then one event per tick (1 s). A comment line `: ping` every 15 s keeps idle connections open. An unknown campaign gets `404` before the stream starts. The cap is 64 streams (`503` `too_many_streams`). A slow client gets the newest snapshot, not a queue. Each write has a 10 s deadline, because the route has no server write timeout. The route sends codes and counts only.
+- **Shutdown order.** `Broadcaster.Run` ends first. It closes every stream. Then `http.Server.Shutdown` runs, so it does not wait for open streams.
 - One aggregation per tick, sent to all SSE clients.
 - No `campaign_id` label in Prometheus. Per-campaign data goes through SSE.
 - **Metrics.** `deliveries_total{channel,result}` (result: `sent`, `retry`, `failed`, `skipped`), `provider_requests_total{channel,class}` (class: `sent`, `retry`, `rate_limited`, `permanent`), `provider_request_duration_seconds{channel}` and `dispatcher_leader{channel}`. The worker serves `/metrics` and `/healthz` on `WORKER_METRICS_ADDR` (default `:8082`, bound to `127.0.0.1` in compose). The api serves its own `/metrics` (Go and process metrics). Both are open like `/healthz`.
@@ -662,6 +670,7 @@ Module rules:
 - `delivery` does not import `llm`.
 - Only `llm` imports the Anthropic SDK.
 - App packages never import `mockprovider`. They call it over HTTP only.
+- Test exception: `tests/integration/` may import `mockprovider` and start its handler in process (`httptest`). The tests still call it over HTTP, like the worker does. This gives the tests the fault hook and the arrival times. App code does not use this.
 - HTTP handlers are only in `httpapi`.
 - The consumer package defines the interface. `llm` gives concrete types: Anthropic and mock (D-01).
 - Packages take `pgx.Tx` for transactional work. There is no unit-of-work layer.
@@ -674,9 +683,11 @@ Approval transaction: option B.
 Mock provider database (D-07):
 - Migrations are in `internal/mockprovider/migrations/`, embedded with `go:embed`.
 - The mock provider applies them at startup. The `migrate` service does not know about them.
+- `Migrate` takes an advisory lock, records applied files in `schema_migrations` and runs in one transaction. It needs no new dependency.
+- The mock has its own database, so its fixed queries are in `internal/mockprovider/store.go` with `$n` placeholders. sqlc covers the app database only.
 
 SSE broadcaster (D-09):
-- A non-handler type in `httpapi`. Each tick it calls `delivery.Stats()` and sends the result to all clients.
+- A non-handler type in `httpapi` (`Broadcaster`). Each tick it calls an injected snapshot function and sends the result to all clients of that campaign. `cmd/api` builds the function from `campaign.Service.Get` and `delivery.Stats()`.
 
 ### Why
 - Pure `segment` and `content` can be tested with table-driven tests and a fake. No database and no server is necessary.
@@ -794,3 +805,5 @@ Auth: one user with a simple token (D-12). Cost limit per token.
 | `govulncheck` with the new dependencies. | `make vuln` exits 0. No vulnerability in called code. It reports 1 vulnerability in an imported package that the code does not call. | `make vuln`, 2026-11-28 |
 | `govulncheck` with the new dependencies, `-show verbose`. | `Symbol Results: No vulnerabilities found.` Your code is affected by 0 vulnerabilities. 1 vulnerability in an imported package that the code does not call: `GO-2026-6975`, memory allocation amplification in W3C baggage parsing, `go.opentelemetry.io/otel@v1.33.0`, fixed in v1.47.0. The module comes through the Anthropic SDK. It is the same finding as in the earlier row. | `govulncheck@v1.9.0 -show verbose ./...`, 2026-11-28 |
 | Race detector on `internal/delivery` and `tests/integration`. | **Clean.** No `DATA RACE`. `make test-race` runs `go test -race` in a Debian golang image with `CGO_ENABLED=1` (the Alpine test image has no C compiler). | `make test-race`, 2026-11-28 |
+| Go `net/http` repeats a request that has an `Idempotency-Key` header. | **True, on a reused connection.** `isReplayable` returns true for such a request. `shouldRetryRequest` returns false for a fresh connection and goes on for a reused one. After a lost response the transport can send the request again before the worker sees an error. | Go 1.27.4 source, `net/http/request.go` and `transport.go` |
+| The mock provider with seed 1 and the compose defaults (5 % `503`, 1 % lost) sends a whole campaign. | **True.** 151 rows (77 SMS, 74 email) all `sent`. The mock holds 151 unique keys for the campaign. 7 rows needed a retry. One lost response ended as a replay. The SSE stream showed `draft`, then `approved` with 151 `sent`. | `docker compose up`, approve through the API, `GET /v1/stats`, 2026-11-29 |

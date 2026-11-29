@@ -112,6 +112,14 @@ services:
         CMD: mockprovider
     environment:
       DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@db:5432/mockprovider?sslmode=disable
+      # Seeded fault injection (D-09). The same seed gives the same faults.
+      MOCK_SEED: ${MOCK_SEED:-1}
+      MOCK_RATE_5XX: ${MOCK_RATE_5XX:-0.05}
+      MOCK_RATE_429: ${MOCK_RATE_429:-0.002}
+      MOCK_RATE_LOST: ${MOCK_RATE_LOST:-0.01}
+      MOCK_DELAY_MIN: ${MOCK_DELAY_MIN:-50ms}
+      MOCK_DELAY_MAX: ${MOCK_DELAY_MAX:-300ms}
+      MOCK_RETRY_AFTER: ${MOCK_RETRY_AFTER:-1s}
     # No host port. The app calls it at http://mockprovider:8081 on the compose network.
     depends_on:
       db:
@@ -167,7 +175,7 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile.race
-    command: ["go", "test", "-race", "-count=1", "./internal/delivery/...", "./tests/integration/..."]
+    command: ["go", "test", "-race", "-count=1", "./internal/delivery/...", "./internal/httpapi/...", "./tests/integration/..."]
     environment:
       TEST_DATABASE_URL: *test-db-url
     depends_on:

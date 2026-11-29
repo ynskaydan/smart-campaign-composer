@@ -27,12 +27,36 @@ No `.env` is necessary. Without an API key, the app will use a mock LLM. When th
 - Seed events are relative to the seed time. On an old volume the data ages. The 25–35 day gap moves with it (D-06).
 - To seed again: `docker compose down -v`, then `docker compose up`.
 
+## Mock provider
+
+The compose service `mockprovider` plays the SMS and email provider (D-07). It has its own database and no host port.
+
+- `POST /v1/sms`, `POST /v1/email`, header `Idempotency-Key`. A known key gets `200` + `Idempotent-Replayed: true`.
+- Seeded faults (D-09): `503`, `429` with `Retry-After`, delays, and lost responses (the message is stored, the answer is dropped). The same seed gives the same faults.
+- Env (compose defaults in brackets): `MOCK_SEED` (1), `MOCK_RATE_5XX` (0.05), `MOCK_RATE_429` (0.002), `MOCK_RATE_LOST` (0.01), `MOCK_DELAY_MIN` (50ms), `MOCK_DELAY_MAX` (300ms), `MOCK_RETRY_AFTER` (1s). Set them in your shell before `docker compose up`.
+- Proof of no double send: `docker compose exec mockprovider wget -qO- localhost:8081/v1/stats`. `unique_keys` must equal the number of `sent` rows. `replays` counts retries that the key stopped.
+- Live dashboard data: `GET /api/campaigns/{id}/stream` (server-sent events, bearer token). The page that shows it is a frontend step.
+
+## Throughput
+
+Measured with `make measure` on 2026-11-29. Mock provider with a fixed 1 s delay and no faults. One channel (SMS). Docker on the owner's machine. The numbers depend on the machine.
+
+| Worker pool | Rows | Steady state at the provider | Overall | Most in any 1 s window |
+|---|---|---|---|---|
+| 32 (default) | 600 | 29.7 requests/s | 30.5 sends/s | 32 |
+| 128 | 1200 | 91.4 requests/s | 86.1 sends/s | 96 |
+
+- Rule: sends/s ≈ min(95, pool ÷ latency). The limiter caps at 95/s (D-08).
+- With a 1 s provider latency, pool 32 gives about 32 sends/s per channel. Set `WORKER_POOL_SIZE` to about 100 or more to reach the limit.
+- The measurement logs numbers. It has no speed assertion.
+
 ## Commands
 
 | Command | What it does |
 |---|---|
 | `make test` | Go and frontend tests, in Docker |
 | `make lint` | golangci-lint (Go) and vue-tsc (frontend), in Docker |
+| `make measure` | Throughput of one channel against the mock provider (pool 32 and 128). It only logs |
 | `make test-api` | Real Claude API tests. Needs `ANTHROPIC_API_KEY` in your shell. Spends tokens |
 | `make vuln` | Go vulnerability check (govulncheck) |
 | `make secrets` | Secret scan of the git history (gitleaks) |

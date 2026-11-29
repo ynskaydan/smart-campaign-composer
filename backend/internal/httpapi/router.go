@@ -30,6 +30,8 @@ type Deps struct {
 	CountAudience func(ctx context.Context, f segment.Fragment) (delivery.Counts, error)
 	Ping          func(ctx context.Context) error
 	Campaigns     Campaigns
+	// Live feeds GET /api/campaigns/{id}/stream (D-09). Nil: no route.
+	Live *Broadcaster
 	// Metrics serves /metrics. It is open, like /healthz (D-09). Nil: no route.
 	Metrics http.Handler
 }
@@ -61,6 +63,9 @@ func NewRouter(d Deps) http.Handler {
 	api.HandleFunc("PUT /api/campaigns/{id}/content", s.editContent)
 	api.HandleFunc("POST /api/campaigns/{id}/approve", s.approveCampaign)
 	api.HandleFunc("POST /api/campaigns/{id}/cancel", s.cancelCampaign)
+	if d.Live != nil {
+		api.HandleFunc("GET /api/campaigns/{id}/stream", s.streamCampaign)
+	}
 	mux.Handle("/api/", bearerAuth(d.Token, api))
 	return mux
 }
