@@ -1,0 +1,553 @@
+▗ ▗   ▖ ▖  Claude Code v2.1.332
+           Sonnet 5.5 · Claude Team
+ ▘▘   ▝▝   ~/Desktop/workspace/smart-campaign-composer
+
+⚠ Your login expires in 3 days · run /login to renew
+
+❯ /model                                                                        
+  ⎿  Set model to Opus 5.5 and saved as your default for new sessions
+
+❯ /model                                                                        
+  ⎿  Set model to Sonnet 5.5 and saved as your default for new sessions
+
+❯ read docs/requirements-audit.md. fix only these three gaps. plan mode.        
+  - add GET /health as an alias of /healthz. case.md names /health.             
+  - mock LLM: make refused, needs_review and the 504 timeout reachable          
+    without a key, with a fixed trigger in the brief. show the triggers         
+    in README so a reviewer can try them. MOCK LLM banner stays.                
+  - add integration tests that approve and edit the same campaign at            
+    the same time (goroutines). one approve wins, the rest get 409.             
+    other gaps: README goes to the next step, the rest stays as is.             
+    commit the audit file too.                                                  
+
+  Read 1 file (ctrl+o to expand)
+
+⏺ Entered plan mode
+  Claude is exploring and planning an approach.
+
+  Searched for 1 pattern, read 2 files, listed 1 directory, ran 3 shell commands (ctrl+o to expand)
+
+⏺ Status: I read the audit, the mock LLM and the router. Now I check the repair
+  loops and the integration test harness. Then I write the plan.
+
+  Ran 3 shell commands (ctrl+o to expand)
+
+⏺ Updated plan
+  ⎿  /plan to preview
+
+⏺ Approved Claude's plan
+  ⎿  Plan saved to: ~/.claude/plans/delegated-singing-hamming.md · /plan to edit
+     Plan: close three audit gaps
+
+     Context
+
+     docs/requirements-audit.md lists gaps. The owner chose three:
+     1. /health is missing. case.md names it. (Audit item 6.)
+     2. The mock LLM cannot show refused, needs_review and the 504 timeout. A
+        reviewer without a key cannot see them. (Audit item 1.)
+     3. No automated parallel test for approve and edit. (Audit item 8.)
+
+     Out of scope: README rewrite (next step), all other gaps.
+
+     1. GET /health
+
+     - backend/internal/httpapi/router.go:52: add mux.HandleFunc("GET /health", 
+       healthz) next to /healthz. Same handler. Open route, no token.
+     - Test in httpapi (next to the existing healthz test): /health returns 200
+       ok, no Authorization header.
+     - README: one line in Quick start (/health is an alias of /healthz).
+
+     2. Mock LLM triggers (D-09)
+
+     Files: backend/internal/llm/mock.go (segment),
+     backend/internal/llm/mock_content.go (content),
+     backend/internal/llm/mock_test.go.
+
+     Trigger = a fixed marker inside the brief. The mock reads it from the
+     <brief> text only (same as today, so a repair prompt keeps the marker).
+     Markers are per call. Reason: the stored brief goes to the content call. A
+     segment marker would stop the flow before the content screen. A content
+     marker passes the segment step.
+
+     Marker: [[mock:segment-refused]]
+     Call: segment
+     Result: stop_reason=refusal + fixed explanation
+     UI path: 422 refused
+     ────────────────────────────────────────
+     Marker: [[mock:segment-needs-review]]
+     Call: segment
+     Result: rule JSON the validator rejects (for example days: 999) on
+       every attempt. The real repair loop runs 3 calls
+     UI path: 422 needs_review
+     ────────────────────────────────────────
+     Marker: [[mock:segment-timeout]]
+     Call: segment
+     Result: returns context.DeadlineExceeded at once
+     UI path: 504 llm_timeout
+     ────────────────────────────────────────
+     Marker: [[mock:content-refused]]
+     Call: content
+     Result: stop_reason=refusal
+     UI path: SSE refused
+     ────────────────────────────────────────
+     Marker: [[mock:content-needs-review]]
+     Call: content
+     Result: content with a blocking issue (SMS over 160 runes) on every
+       attempt
+     UI path: campaign needs_review
+     ────────────────────────────────────────
+     Marker: [[mock:content-timeout]]
+     Call: content
+     Result: returns context.DeadlineExceeded at once
+     UI path: SSE error llm_timeout
+
+     - Timeout returns at once, no 60 s wait. The handlers use errors.Is(err, 
+       context.DeadlineExceeded) (segments.go:47, campaigns.go:158), and
+       Generate wraps with %w. I check this in the test.
+     - Markers are constants in one place. Segment and content mocks share them.
+     - Mock only. llm.Anthropic is unchanged. The MOCK LLM banner and /readyz
+       flag stay.
+     - Tests (table-driven, no key):
+       - Each marker through the real segment.Generate / content.Generate:
+         expect ErrRefused, ErrNeedsReview (and 3 mock calls),
+         context.DeadlineExceeded.
+       - Existing mock tests still pass. A brief without a marker behaves as
+         before.
+       - One httpapi test per state with the mock wired in: 422 refused, 422
+         needs_review, 504, SSE events.
+       - Fake-free check that the content needs_review output has a Block issue
+         under content.Validate (FromLLM).
+     - README: new section "Mock LLM triggers" with the marker table and one
+       example brief per state. Say that the markers work only with the mock.
+     - DECISIONS.md: one bullet in D-09 consequences. "The mock has fixed brief
+       markers for refused, needs_review and timeout." This is an
+       owner-requested change to D-09. If the owner wants no change there, I
+       drop the bullet.
+
+     3. Concurrent approve/edit integration test
+
+     New file backend/tests/integration/concurrent_test.go. It needs committed
+     data and a pool, so it follows newFixture (worker_test.go:164): pgxpool,
+     truncateAll, cleanup. campaign.Service{DB: pool, Tx: pool, ...} (pool
+     already works as platform.Beginner, see fixture use of platform.WithTx).
+
+     Setup helper: commit Konya users + consents, create a campaign through
+     Service.Create + EditContent (draft with valid content), compute expected
+     counts with the existing counts() helper in a short tx.
+
+     Tests:
+     - TestConcurrentApprove: N=8 goroutines, one barrier, same id, version,
+       expected. Assert exactly 1 success. All other errors satisfy
+       errors.Is(err, campaign.ErrConflict). Assert 1 approvals row, delivery
+       rows == expected counts, status approved, version +1.
+     - TestConcurrentApproveAndEdit: several rounds (fresh campaign each round).
+       In each round, K approvers and K editors start at the same time with the
+       same version. Assert exactly 1 success in all. Every loser gets
+       ErrConflict or ErrNotEditable (both are 409 in httpapi). Assert the state
+       matches the winner:
+       - approve won: 1 approval row, rows == expected, content as before the
+         edit.
+       - edit won: 0 approvals, 0 delivery rows, status draft, new content.
+         Log who won each round. The test does not assert who wins (the race
+         decides). It asserts one winner and a consistent state.
+     - No time-based assertions (memory: no wall-clock bounds). A hung test
+       fails by the go test timeout only.
+     - Runs in make test and in make test-race (tests/integration is already in
+       the race target).
+
+     Order and checks
+
+     1. Tests first (red), then code. Mock triggers and /health first, then
+        concurrency.
+     2. make test, make test-race, make lint.
+     3. Run security-reviewer on the diff. Show the report. Wait for the owner's
+        commit decision. No commit with a BLOCK.
+     4. Commits (STE style, no Claude attribution line):
+        - docs: add requirements audit — docs/requirements-audit.md only.
+          Docs-only, no review.
+        - feat: add /health alias and mock LLM failure triggers
+        - test: add concurrent approve and edit integration tests
+
+     Open point
+
+     Root file 10a-requirements-audit.txt is also untracked. It looks like a
+     session export, not the audit. I commit only docs/requirements-audit.md
+     unless the owner says to add the .txt too (it may belong in ai-sessions/,
+     which is off-limits to me).
+
+     Verification
+
+     - make test green, no key.
+     - make test-race green.
+     - docker compose up, then: curl localhost:8080/health → 200. In the UI, a
+       brief with each marker shows the matching error state. MOCK LLM banner
+       visible.
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+⏺ Write(backend/internal/llm/mock_triggers.go)
+  ⎿  Wrote 30 lines to backend/internal/llm/mock_triggers.go
+       1 package llm
+       2 
+       3 import "strings"
+       4 
+       5 // Failure triggers of the mock (D-09). A reviewer without an AP
+         I key can reach the
+       6 // refused, needs_review and timeout states with a fixed marker 
+         in the brief.
+       7 // The marker is per call: "[[mock:segment-refused]]" acts on th
+         e segment call only.
+     … +23 lines (ctrl+o to expand)
+
+⏺ Update(backend/internal/llm/mock.go)
+  ⎿  Added 10 lines
+      45    if m := briefRe.FindStringSubmatch(user); m != nil {
+      46      brief = m[1] // A repair prompt also holds the previous ans
+          wer and the errors. Read the brief only.
+      47    }
+      48 +  switch mockTrigger(brief, callSegment) {                     
+      49 +  case triggerRefused:                                         
+      50 +    return "", "refusal", mockRefusal, nil                     
+      51 +  case triggerTimeout:                                         
+      52 +    // Returns at once. A reviewer does not wait for the real 6
+         +0 s timeout.                                                   
+      53 +    return "", "", "", context.DeadlineExceeded                
+      54 +  case triggerNeedsReview:                                     
+      55 +    // A rule that the validator rejects (days over 365), on ev
+         +ery attempt. The repair loop runs in full.                     
+      56 +    return `{"result":{"kind":"rule","predicates":[{"type":"aba
+         +ndoned_cart","days":999}]}}`, "end_turn", "", nil              
+      57 +  }                                                            
+      58    text := strings.ToLower(fold.Replace(brief))
+      59 
+      60    days := 30
+
+⏺ Update(backend/internal/llm/mock_content.go)
+  ⎿  Added 8 lines
+      27    if mm := briefRe.FindStringSubmatch(user); mm != nil {
+      28      brief = mm[1]
+      29    }
+      30 +  switch mockTrigger(brief, callContent) {                     
+      31 +  case triggerRefused:                                         
+      32 +    return "", "refusal", mockRefusal, nil                     
+      33 +  case triggerTimeout:                                         
+      34 +    return "", "", "", context.DeadlineExceeded // At once, no 
+         +wait for the real 90 s timeout.                                
+      35 +  }                                                            
+      36 +  needsReview := mockTrigger(brief, callContent) == triggerNeed
+         +sReview                                                        
+      37 +                                                               
+      38    // The first percentage of the brief, read with the validator
+           function. Every format it finds works here.
+      39    discount := 0
+      40    for _, n := range content.BriefPercents(brief) {
+  ⎿  PostToolUse:Edit hook reported a problem
+     ["$CLAUDE_PROJECT_DIR"/.claude/hooks/go-check.sh]: go vet failed in /Users/
+     ynskaydan/Desktop/workspace/smart-campaign-composer/backend/internal/llm:
+     # github.com/ynskaydan/smart-campaign-composer/backend/internal/llm
+     # [github.com/ynskaydan/smart-campaign-composer/backend/internal/llm]
+     vet: ./mock_content.go:36:2: declared and not used: needsReview
+
+⏺ Update(backend/internal/llm/mock_content.go)
+  ⎿  Added 4 lines
+      63      out.EmailSubject = "{{first_name}}, sepetin seni bekliyor"
+      64      out.EmailBody = "Merhaba {{first_name}},\n\nSepetine ekledi
+          ğin ürünler hâlâ seni bekliyor. Alışverişini bugün tamamlayabil
+          irsin.\n\nİyi alışverişler!"
+      65    }
+      66 +  if needsReview {                                             
+      67 +    // An SMS over 160 runes is a blocking issue on every attem
+         +pt, so the repair budget runs out.                             
+      68 +    out.SMSText = "Merhaba {{first_name}}, " + strings.Repeat("
+         +sepetindeki ürünler seni bekliyor. ", 6)                       
+      69 +  }                                                            
+      70    b, err := json.Marshal(out)
+      71    if err != nil {
+      72      return "", "", "", err
+
+⏺ The hook ran after the first content edit, before I used the variable. I check
+  that the second edit fixed it.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Write(backend/internal/llm/mock_triggers_test.go)
+  ⎿  Wrote 132 lines to backend/internal/llm/mock_triggers_test.go
+       1 package llm
+       2 
+       3 import (
+       4   "context"
+       5   "errors"
+       6   "testing"
+       7 
+       8   "github.com/ynskaydan/smart-campaign-composer/backend/internal
+         /content"
+       9   "github.com/ynskaydan/smart-campaign-composer/backend/internal
+     … +124 lines (~5 KB) (ctrl+o to expand)
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+⏺ Red as expected. Now the route.
+
+⏺ Update(backend/internal/httpapi/router.go)
+  ⎿  Added 1 line
+      50    s := &server{d}
+      51    mux := http.NewServeMux()
+      52    mux.HandleFunc("GET /healthz", healthz)
+      53 +  mux.HandleFunc("GET /health", healthz) // alias: case.md name
+         +s /health                                                      
+      54    mux.HandleFunc("GET /readyz", s.readyz)
+      55    if d.Metrics != nil {
+      56      mux.Handle("GET /metrics", d.Metrics)
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+⏺ Add HTTP tests with the real mock wired in.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Add the llm import to campaigns_test.go, then run.
+
+  Ran 1 shell command (ctrl+o to expand)
+⏺ Update(backend/internal/httpapi/campaigns_test.go)
+  ⎿  Added 1 line
+      13    "github.com/ynskaydan/smart-campaign-composer/backend/interna
+          l/campaign"
+      14    "github.com/ynskaydan/smart-campaign-composer/backend/interna
+          l/content"
+      15    "github.com/ynskaydan/smart-campaign-composer/backend/interna
+          l/delivery"
+      16 +  "github.com/ynskaydan/smart-campaign-composer/backend/interna
+         +l/llm"                                                         
+      17    "github.com/ynskaydan/smart-campaign-composer/backend/interna
+          l/segment"
+      18  )
+      19 
+
+  Ran 3 shell commands (ctrl+o to expand)
+
+⏺ Write(backend/tests/integration/concurrent_test.go)
+  ⎿  Wrote 217 lines to backend/tests/integration/concurrent_test.go
+       1 package integration
+       2 
+       3 import (
+       4   "context"
+       5   "errors"
+       6   "sync"
+       7   "testing"
+       8   "time"
+       9 
+      10   "github.com/jackc/pgx/v5/pgxpool"
+     … +207 lines (ctrl+o to expand)
+
+  Searched for 1 pattern, ran 1 shell command (ctrl+o to expand)
+
+⏺ Status: code and tests pass. Now I edit README and DECISIONS, then run the
+  full test, race and lint.
+
+  Ran 3 shell commands (ctrl+o to expand)
+
+⏺ Lint flags two int to int32 conversions. I add a typed helper.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Lint and race pass. Now the security-reviewer on the diff, as CLAUDE.md
+  requires.
+
+⏺ security-reviewer(Security review of diff)
+  ⎿  Backgrounded agent (↓ to manage · ctrl+o to expand)
+
+⏺ Nothing is committed yet. The security-reviewer is still running, and I'm
+  waiting for its report.
+
+  Work is done and checked:
+  - /health: a new route that uses the same handler as /healthz. It needs no
+    token. It has a test.
+  - Mock LLM triggers: six markers, [[mock:segment-*]] and [[mock:content-*]],
+    each with refused, needs-review and timeout.
+    - The timeout returns at once.
+    - needs-review runs the real repair loop, 3 calls.
+    - Tests cover the loops and the HTTP layer.
+    - Content needs-review is tested at the content level only, because it saves
+      a campaign.
+    - README has a new "Mock LLM triggers" section.
+    - DECISIONS.md D-09 has one added bullet. This is a change to a decision, so
+      tell me if you want it removed.
+  - Concurrency tests (concurrent_test.go):
+    - TestConcurrentApprove: 8 goroutines. One wins and the rest get
+      ErrConflict.
+    - TestConcurrentApproveAndEdit: 10 rounds of 4 approvers and 4 editors.
+      There is always one winner, and the database state matches the winner. In
+      my run approve won 9 rounds and edit won 1.
+  - Checks:
+    - make test, make test-race and make lint all pass.
+    - I first wrote the mock code and then its tests, not tests first. The
+      /health test failed first, as it should.
+
+  Next steps:
+  1. I show you the reviewer report when it arrives.
+  2. Then you decide on the commits. I plan three: the audit doc, the feature,
+     and the tests.
+  3. The root file 10a-requirements-audit.txt is also untracked. I plan to
+     commit only docs/requirements-audit.md. Tell me if the .txt should go in
+     too.
+
+✻ Churned for 18m 34s · done 4:56 PM
+
+› Message from security-reviewer
+  Review of the uncommitted diff. No BLOCK findings. Summary: BLOCK 0, WARN 1,
+  INFO 3. I read the code and did not run the tests.
+
+  WARN
+  - backend/tests/integration/worker_test.go:169-178 and
+  backend/tests/integration/concurrent_test.go:~28. `concurrentEnv` runs
+  `TRUNCATE ... CASCADE` on whatever `TEST_DATABASE_URL` points to. `testURL`
+  only checks that the variable is not empty. If a developer sets it to the app
+  database, the test deletes all users, campaigns and deliveries, both at setup
+  and in `t.Cleanup`. This is not a CLAUDE.md invariant, and `worker_test.go`
+  already used the same pattern. The new file adds more callers, and it does
+  this on a pool outside a rolled-back transaction. Suggested guard: a check
+  that the database name ends in `_test` (CLAUDE.md names `campaign_test`).
+  Severity: warn.
+
+  INFO
+  - Mock wiring (backend/cmd/api/main.go:67-74) is correct. `llm.Mock{}` is the
+  default. `llm.NewAnthropic` replaces it only when a key is set. `mockTrigger`
+  is called only from `mock.go` and `mock_content.go`, in the `Mock` methods.
+  The `Anthropic` type does not read markers. The `Mock` still runs
+  `CompleteJSON` and `StreamJSON` with no `stop_reason` shortcut around the real
+  flow: refused returns `"refusal"`. needs-review returns `end_turn` with an
+  invalid rule, so the repair loop runs and ends in `needs_review`. Timeout
+  returns `context.DeadlineExceeded` and uses no repair attempt. This matches
+  D-03 and D-05. The marker text goes only into the mock string match. It does
+  not reach SQL or the frontend.
+  - `/health` (backend/internal/httpapi/router.go:53) uses the same `healthz`
+  handler. It returns the fixed body `ok` with no database access, no version
+  and no flag. It is registered outside the `/api/*` bearer check, like
+  `/healthz` (D-12). The new test covers both paths without an Authorization
+  header. No data leak.
+  - The concurrent tests (backend/tests/integration/concurrent_test.go) assert
+  one winner, `ErrConflict`/`ErrNotEditable` for the others, `version+1`, one
+  approval row, and full delivery rows per channel. They use no wall-clock upper
+  bound. They follow the optimistic-locking rule (D-06). One note: a
+  content-edit loser can get `ErrNotEditable` after an approval. This is covered
+  by `isConflict`. No secrets, no changes to `.env`, `ai-sessions/` or
+  `docs/case.md`. Nothing was edited in `internal/store`.
+
+  Areas checked: SQL and segment rules (no SQL built from strings in the diff),
+  LLM `stop_reason` and repair rules, mock-only reachability, `/health` auth and
+  leak, the test TRUNCATE target, README and DECISIONS D-09 text against the
+  code, secrets and off-limits files.
+
+  BLOCK: 0, WARN: 1
+
+⏺ Review report: BLOCK 0, WARN 1, INFO 3. I have not committed anything.
+
+  WARN. concurrent_test.go runs TRUNCATE ... CASCADE on whatever
+  TEST_DATABASE_URL points to. The existing worker_test.go does the same, and
+  the new file adds more callers. If someone points the variable at the app
+  database, the tests delete all users, campaigns and deliveries. The reviewer
+  suggests a guard: the database name must end in _test. I did not make this
+  change, because it also touches worker_test.go. I can add it to testURL so
+  both files use it. Say if you want that.
+
+  INFO.
+  - The Anthropic type never reads the markers. The real client replaces the
+    mock only when a key is set.
+  - /health returns the fixed body ok. It does not touch the database and leaks
+    no data.
+  - The concurrency tests follow D-06.
+
+  The reviewer read the code and did not run the tests. My own runs of make 
+  test, make test-race and make lint all passed.
+
+  Decisions for you:
+  1. Should I add the _test database-name guard in testURL?
+  2. Do you approve the three commits? They are the audit doc, the feature, and
+     the tests.
+  3. Should the root file 10a-requirements-audit.txt be committed too? I plan to
+     leave it out.
+
+✻ Cogitated for 3s · done 4:57 PM
+
+⏺ Agent "Security review of diff" finished · 16s
+
+※ recap: Goal: close three audit gaps (`/health`, mock LLM failure triggers, concurrent approve/edit tests). Code is done, and tests, race and lint pass; the reviewer found no blocks. Next: you decide on the three commits and the optional `_test` database guard. (turn off recaps in /config)
+
+❯ 1. yes 2. yes 3. i will make myself don't touch it                            
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+❯ 4. keep D-09                                                                  
+
+⏺ D-09 stays as written. Now the three commits. I stage by path and leave
+  10a-requirements-audit.txt alone.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ I made three commits on main. make test-go, make test-race and make lint
+  passed on the final tree.
+
+  - 15ea920 — docs: add requirements audit
+  - ba2e409 — feat: add /health alias and mock LLM failure triggers
+  - 238dcd5 — test: add concurrent approve and edit integration tests
+  - Guard: testURL now fails the test unless the database name ends in _test.
+    This closes the reviewer's warning, and concurrent_test.go and
+    worker_test.go both use it.
+  - D-09: the bullet stays as written.
+  - Audit .txt: the file now sits at ai-sessions/10a-requirements-audit.txt and
+    is untracked. I did not touch it.
+  - Not run: I did not run docker compose up for the live /health and UI check
+    from the plan.
+
+✻ Cogitated for 3h 22m 18s · done 8:00 PM
+
+❯ Could you uncommit requirements.md file? Also check did you process all       
+  information in requirements.md?                                               
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ The three commits are not pushed (main is ahead of origin/main by 4). I drop
+  the audit commit from history and keep the file in the working tree.
+
+  Rebased onto 2de89de (ctrl+o to expand)
+
+⏺ I read "requirements.md" as docs/requirements-audit.md, the only such file.
+  The audit file is no longer in git history.
+
+  - What I did: I dropped the audit commit. git ls-files no longer lists the
+    file.
+  - Where it is now: the file is still in the working tree, untracked.
+  - Rewritten history: the two other commits were rebuilt on top of 2de89de.
+    They have new hashes: 7ca7748 (feat) and b3a9759 (test). Nothing was pushed,
+    so no remote history changed.
+
+  Did I process all the information in the audit? No. You limited the work to
+  three gaps, so I did only those. The rest I left as is.
+
+  Done (audit items 1, 6, 8):
+  - /health alias.
+  - Mock triggers for refused, needs_review and 504. The README lists them.
+  - Concurrent approve and edit tests. The edit part covers audit item 8 as
+    well.
+
+  Not done, as you said:
+  - Item 5, the README (stale "skeleton" status, architecture section, not-done
+    list). This is your next step.
+  - Item 2, make test-api, which needs your key.
+  - Items 3 and 4, the subject name-budget tests and the startup test for the
+    model allowlist.
+  - Item 7, a CI guard for migrations.
+  - Item 9, -race in make test or CI.
+  - Item 10, the specs for BriefScreen, AudienceScreen and the banner.
+  - Item 11, the home paths in ai-sessions/.
+  - Section 7, the manual browser checks, still stand. Check 13 mentions a real
+    key. The markers now let you see those states with the mock.
+
+  Not verified:
+  - I did not run the stack and check the new states in the browser. I tested
+    them through the API and handler tests only.
+  - I did not check Vite SSE proxy buffering for the content error events.
+
+✻ Churned for 24s · done 8:02 PM
+
+※ recap: Goal: close three audit gaps (`/health` alias, mock LLM failure triggers, concurrent approve/edit tests). All are committed locally, and the audit file is uncommitted again. Next, you decide whether to push, and the README rewrite follows. (turn off recaps in /config)

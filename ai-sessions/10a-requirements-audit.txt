@@ -1,0 +1,534 @@
+ ▐▛███▛█   Claude Code v2.1.332
+▝▜██████▀  Opus 5.5 · Claude Team
+ ▝▝   ▝▝   ~/Desktop/workspace/smart-campaign-composer
+
+⚠ Your login expires in 3 days · run /login to renew
+
+❯ Requirements audit. Report only, do not fix.                                  
+  Evidence = test passed or command run in this session, or file:line.          
+  Docs are not evidence.                                                        
+                                                                                
+  Check (case.md + these mail items not in the repo):                           
+  - [ ] Clean docker compose up works, no .env (separate project name; ask      
+  before -v)                                                                    
+  - [ ] make test passes, no key, Go with -race                                 
+  - [ ] README/CLAUDE.md commands run as written                                
+  - [ ] DECISIONS.md, .env.example, ai-sessions/ present                        
+  - [ ] Each case.md requirement met                                            
+  - [ ] Concurrency: double approve, two tabs, stale lease                      
+  - [ ] Error states in UI and API: needs_review, 409, 504, refused, provider   
+  failures                                                                      
+  - [ ] Full UI flow: brief → count → stream → edit → approve → live dashboard  
+  - [ ] Each CLAUDE.md invariant has a test                                     
+  - [ ] Secret scan incl. ai-sessions/ (file:line only, no values, no edits)    
+                                                                                
+  Status: PASS / PARTIAL / FAIL / OPEN (planned session) / NOT VERIFIED.        
+  Browser-only items without an e2e test: list as manual checks for me.         
+                                                                                
+  Output: docs/requirements-audit.md (table + gaps ordered by case weights +    
+  proposed fixes).                                                              
+
+⏺ I start with the repo layout, the case brief, the Makefile and the README.
+  Then I run the commands.
+
+  Read 1 file, ran 1 shell command (ctrl+o to expand)
+
+⏺ Notes so far: README line 5 says "Status: skeleton" (stale). make test has no
+  -race; test-race is a separate target. Next: check Docker state, then run the
+  commands.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ The owner's stack holds host ports 8080, 5173 and 8082, so I'm running the
+  audit as a separate project with only those ports remapped, cloning main into
+  the job's tmp dir and running make test in parallel. · summary
+
+  Ran 3 shell commands (ctrl+o to expand)
+
+⏺ While both runs build, I delegate the invariant-to-test mapping (broad sweep)
+  to a subagent. I check the case items, frontend and secrets myself.
+
+⏺ Agent(Map CLAUDE.md invariants to tests)
+  ⎿  Backgrounded agent (↓ to manage · ctrl+o to expand)
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ No e2e test exists. BriefScreen and AudienceScreen have no spec. Next:
+  error-state handling in API and UI.
+
+  Searched for 2 patterns, ran 4 shell commands (ctrl+o to expand)
+
+⏺ make test and the clean scc-audit stack are still building in the background.
+  The double-approve and two-tab tests run one after the other in a single
+  transaction, so nothing tests simultaneous approvals yet; I'll check that live
+  on the clean stack. · summary
+
+  Read 1 file (ctrl+o to expand)
+
+⏺ While builds run, I do the secret scan. gitleaks on the git history (as make 
+  secrets) and on the working tree, incl. ai-sessions/. Output: file:line only.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Gitleaks found nothing in the 37-commit history or the working tree. Next I'm
+  running a pattern check for e-mail addresses, home paths and user names, which
+  gitleaks misses, reporting file:line only. · summary
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Home paths and the GitHub handle appear (handle = Go module path, expected). I
+  check the sk-ant- and ANTHROPIC_API_KEY= hits for shape only, without
+  printing values.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Key-like hits are placeholders: lengths 10–16 and 6 chars (a real key is much
+  longer). Next: check the /health route name against case.md.
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+⏺ The app serves /healthz rather than the /health that case.md asks for, and the
+  README lacks the architecture summary and the skipped bonus items. I'm
+  waiting on make test, the clean stack and the invariant agent. · summary
+
+  Read 1 file (ctrl+o to expand)
+
+⏺ Both still build. I wait for the completion notices.
+
+⏺ Both runs notify me when they exit, so I do not need a Monitor. Status:
+  - Still running: make test, the clean scc-audit stack build and the
+    invariant-to-test agent.
+  - Gaps found so far:
+    - README says "skeleton". It has no architecture summary and no list of
+      skipped scope.
+    - There is no /health route. The app serves /healthz only.
+    - make test does not run -race.
+    - The double-approve and two-tab tests run one after the other in one
+      transaction, never at the same time.
+    - No e2e tests exist.
+  - Secret scan: gitleaks found nothing in the history or the working tree.
+
+  When the runs finish, I run the concurrency checks on the live stack. Then I
+  write docs/requirements-audit.md.
+
+✻ Crunched for 2m 35s · done 3:49 PM
+
+※ recap: I'm auditing the repo against the case requirements and will write the result to docs/requirements-audit.md. I'm waiting on make test, the clean separate-project stack and the invariant-test agent, then I'll run live double-approve checks. (turn off recaps in /config)
+
+⏺ Background command "Start clean stack as separate project" completed (exit
+  code 0)
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ The clean stack is up with no .env file: migrations, seeding, health,
+  readiness, metrics, auth and frontend checks all pass. I'm counting the seeded
+  rows next, then running a live API flow with concurrency checks. · summary
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+⏺ Now I run the full API flow with the case brief on the clean stack: generate →
+  preview → create → stream → two-tab edit → parallel double approve → live
+  stats → idempotency check.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ My script used the wrong count field (consented instead of top-level
+  sms/email). That is my error, not an app defect. I repeat the double approve
+  with 482/453.
+
+  Ran 1 shell command (ctrl+o to expand)
+⏺ Background command "Run make test as written" completed (exit code 0)
+
+› Message from general-purpose
+  ## Invariant test coverage: smart-campaign-composer
+
+  Repo root: `/Users/ynskaydan/Desktop/workspace/smart-campaign-composer`. Paths
+  in the table are relative to it. `I/` = `backend/tests/integration/`. `B/` =
+  `backend/internal/`. Q = `backend/db/queries/`.
+
+  | # | Invariant (short) | Test file:line (func) | Impl file:line | Verdict |
+  Note |
+  |---|---|---|---|---|---|
+  | 1 | LLM output never becomes SQL | B/segment/compile_test.go:105
+  (TestCompileNeverPutsValuesInSQL); :20 (TestCompileTable);
+  B/httpapi/segments_test.go:245 (TestPreviewRejectsInvalidInput:
+  `"where":"1=1"`, `type:"sql"`) | B/segment/compile.go;
+  B/segment/validate.go:20 | TESTED | |
+  | 2 | Empty rule blocked | B/segment/validate_test.go:13 ("empty rule
+  blocked"); compile_test.go:120; segments_test.go:245 ("empty rule" 422) |
+  B/segment/validate.go:20 | TESTED | |
+  | 3 | One channel 0 rows: warning + channel dropped | segments_test.go:151
+  (TestPreview "sms empty"); I/approve_test.go:242
+  (TestApproveOneChannelEmptyDropsIt) | B/campaign/approve.go:138-143;
+  B/httpapi/segments.go:110 | TESTED | |
+  | 4 | All channels 0: block | I/approve_test.go:230
+  (TestApproveAllChannelsEmpty); httpapi/approve_test.go:16 (all_empty 422);
+  frontend ApproveScreen.spec.ts:64 | approve.go:115 | TESTED | |
+  | 5 | Backend adds consent filter | I/audience_test.go:226
+  (TestAudienceConsent); :254 (TestAudienceRecipients) |
+  B/delivery/audience.go:59 | TESTED | The LLM cannot choose consent: the
+  validator rejects unknown predicates (validate_test.go:13). |
+  | 6 | Consent checked again at send time | I/worker_test.go:482
+  (TestWorkerSkipsUserWhoOptedOutAfterApproval); I/fenced_test.go:300
+  (TestConsentOK) | B/delivery/worker.go:241; B/delivery/ledger.go:99;
+  Q/deliveries.sql:124 | TESTED | Asserts 0 provider requests for that user and
+  a `skipped` count. |
+  | 7 | lease_version +1 on claim / reap / shutdown / requeue |
+  I/claim_test.go:115 (v1); I/fenced_test.go:206 (reaper v2); :267
+  (TestReleaseLease v2); :334 (TestRequeue v2); I/worker_test.go:562, :629 |
+  Q/deliveries.sql:21, 90, 102, 115 | TESTED | |
+  | 8 | Fenced update: `WHERE id AND lease_version`. 0 rows: change nothing |
+  I/fenced_test.go:61 (TestFencedUpdatesWithStaleLeaseChangeNothing: 6 ops × 3
+  stale versions, DeepEqual before/after) | Q/deliveries.sql:48, 64, 73, 82,
+  107, 120; worker.go:308-316 | TESTED | |
+  | 9 | Lost lease: no counter change, no status change | I/worker_test.go:520
+  (TestWorkerLostLeaseChangesNothing) | worker.go:313-316 | TESTED | Checks
+  status sent, attempts 1, lease_version 3, `deliveries_total` sent = 1. A stale
+  MarkSent would set attempts 2, so the attempts check proves no row change. |
+  | 10 | `deliveries_total` only on a 1-row update; `provider_requests_total`
+  counts stale requests | worker_test.go:520 (requestCount = 2, delivered = 1);
+  :562 (shutdown: 0 outcomes); B/metrics/metrics_test.go:76 | worker.go:271, 316
+  | TESTED | |
+  | 11 | Dashboard counts from GROUP BY status | I/rows_test.go:219 (TestStats)
+  | Q/deliveries.sql:8 | TESTED | |
+  | 12 | Idempotency key `c{cid}:u{uid}:{ch}`, same key across retries, sent to
+  provider | I/rows_test.go:73; I/approve_test.go:78 (key format);
+  worker_test.go:366 (TestWorkerRetries5xxWithTheSameKey: key count 2);
+  B/provider/client_test.go:45 (header) |
+  backend/db/migrations/20261127185429_schema.sql:80; B/provider/client.go:88 |
+  TESTED | |
+  | 13 | Dedupe per channel; lowest matching opted-in user_id kept; its
+  first_name used; one opt-out in group blocks | I/audience_test.go:254
+  (TestAudienceRecipients, 4 cases incl. opt-out outside segment); :328
+  (TestAudienceDedupeIsPerChannel); rows_test.go:73 | audience.go:56-67 | TESTED
+  | |
+  | 14 | 95/s token bucket, burst 1, retries counted |
+  B/delivery/limiter_test.go:33 (TestLimiterRate), :49;
+  I/mockprovider_test.go:444 (TestWorkerWithSeededFaults: retries + ≤100/s) |
+  B/delivery/limiter.go:12, 24; worker.go:88 | TESTED | |
+  | 15 | One dispatcher per channel (advisory lock) | I/claim_test.go:78
+  (TestTryLockIsExclusive…); worker_test.go:588 (TestWorkerFailover) |
+  B/delivery/lock.go:33; worker.go:160 | TESTED | |
+  | 16 | Claim on another connection: 0 rows | claim_test.go:247
+  (TestClaimOnOtherSessionClaimsNothing); :161 | Q/deliveries.sql:35 | TESTED |
+  |
+  | 17 | Claim error stops dispatcher | B/delivery/dispatcher_test.go:99
+  (TestClaimLoopStopsOnConnectionError); claim_test.go:225 |
+  B/delivery/dispatcher.go:42-55 | TESTED | |
+  | 18 | Claim only rows of approved campaigns | claim_test.go:181
+  (TestClaimOnlyApprovedCampaigns) | Q/deliveries.sql:31 | TESTED | |
+  | 19 | deadline_at COALESCE once; 429 does not start it; final attempt at
+  deadline | fenced_test.go:106 (TestMarkRetryStartsBudgetOnce), :151;
+  worker_test.go:403 (0 deadlines after 429); B/delivery/schedule_test.go:41
+  (TestNextAttemptBudget) | Q/deliveries.sql:57; B/delivery/schedule.go:40 |
+  TESTED | |
+  | 20 | 429 pauses whole channel until Retry-After | worker_test.go:403, :629
+  (TestWorkerNoNewRequestAfter429UntilPauseEnds); limiter_test.go:49, :104 |
+  worker.go:291 | TESTED | |
+  | 21 | Retry-After as seconds or HTTP date, max 5 min | client_test.go:117
+  (TestParseRetryAfter) | client.go:32, 129 | TESTED | |
+  | 22 | Other 4xx permanent; idempotent replay 200 = sent | client_test.go:77
+  (TestSendStatusClasses); worker_test.go:437, :468; mockprovider_test.go:346 |
+  client.go:100-125 | TESTED | |
+  | 23 | stop_reason checked before parse; only end_turn parsed |
+  B/segment/generate_test.go:44 (refusal / max_tokens / pause_turn cases);
+  B/content/generate_test.go:162 (TestGenerateNoRepairOn) |
+  B/segment/generate.go:71; B/content/generate.go:126 | TESTED | |
+  | 24 | API errors (429, 529) use no repair attempt | segment
+  generate_test.go:44 ("API error: no repair", 429); content
+  generate_test.go:162 ("api error", 529) | same | TESTED | |
+  | 25 | Max 2 repairs, then needs_review | segment generate_test.go:44 ("3
+  invalid outputs"); content generate_test.go:128, :145; I/campaign_test.go:163
+  | B/content/generate.go:25; B/segment/generate.go:24 | TESTED | |
+  | 26 | ANTHROPIC_MODEL allowlist, fail at startup | B/llm/model_test.go:5
+  (TestCheckModel) | B/llm/model.go:19; backend/cmd/api/main.go:51 | PARTIAL |
+  The function is tested. No test proves that startup fails. main.go has no
+  test. |
+  | 27 | SMS 160 / subject 80 runes at generation |
+  B/content/validate_test.go:332 (TestValidateLength) |
+  B/content/validate.go:35-36, 263-264 | PARTIAL | SMS is tested with name
+  budgets. The subject cases (80/81) have no `{{first_name}}`, so the subject
+  name budget is never tested. |
+  | 28 | Length check at approval (longest first_name) | I/approve_test.go:200
+  (TestApproveBlocksWhenLongerNameJoined); audience_test.go:364
+  (TestMaxFirstNameRunes) | approve.go:96-101; B/campaign/campaign.go:240 |
+  PARTIAL | SMS only. No approval test for a subject that goes over 80 after a
+  longer name joins. |
+  | 29 | Rule text from tree, not LLM | B/segment/text_test.go:5 (TestDescribe);
+  segments_test.go:118 (TestGenerateRuleResponse) | B/segment/text.go:18;
+  B/httpapi/segments.go:58, 104 | TESTED | |
+  | 30 | Approval in one tx; expected count mismatch: 409 + rollback |
+  I/approve_test.go:154 (TestApproveCountMismatchRollsBack: wantUntouched = 0
+  deliveries, 0 approvals); httpapi/approve_test.go:16 (count_mismatch 409 +
+  actual_* body) | approve.go:66, 112 | TESTED | The mismatch comes after
+  CreateRows, so the rollback check is meaningful. |
+  | 31 | Double approve / optimistic lock | approve_test.go:273
+  (TestApproveTwice), :172 | Q/campaigns.sql:16-17 | TESTED | |
+  | 32 | Content cannot change after approval; only cancel | approve_test.go:299
+  (TestEditAfterApprovalFails); campaign_test.go:232
+  (TestCampaignVersionAndStatusGuards: edit, generate and raw SaveContent) |
+  Q/campaigns.sql:33-45; campaign.go:204 | TESTED | |
+  | 33 | Content query: `WHERE version AND status IN (draft, needs_review)`,
+  version+1 | campaign_test.go:232 (stale SaveContent: ErrNoRows); :163
+  (version+1); :129 (v1) | Q/campaigns.sql:41-45 | TESTED | |
+  | 34 | NULL phone_e164 / email_norm skipped | audience_test.go:242
+  (TestAudienceSkipsUsersWithoutContact); rows_test.go:73 | audience.go:60 |
+  TESTED | |
+  | 35 | Migration on main never changes | none | none | NO TEST | Process rule.
+  No CI check (backend/.github test.yml has no migration check). |
+  | 36 | Europe/Istanbul for segment time | compile_test.go:91
+  (TestCompileCutoffUsesIstanbulCalendarDay); audience_test.go:205
+  (TestAudienceCutoffEdge) | B/segment/compile.go:21 | TESTED | |
+  | 37 | Mock LLM visible: UI banner + /readyz flag | segments_test.go:291
+  (TestReadyz mock_llm) | B/httpapi/router.go:90; frontend/src/App.vue:29 |
+  PARTIAL | /readyz is tested. The App.vue banner has no spec. |
+  | 38 | /api/* bearer auth; empty token rejects; /healthz and /readyz open |
+  B/httpapi/auth_test.go:9 (TestAuthTable), :53
+  (TestEmptyTokenConfigFailsClosed); campaigns_test.go:334; live_test.go:108 |
+  B/httpapi/auth.go:11 | TESTED | The 127.0.0.1 compose bind is config only. It
+  has no test. |
+  | 39 | Warning when real key + dev-token | B/platform/config_test.go:59
+  (TestConfigWarnings) | B/platform/config.go:42; cmd/api/main.go:57 | TESTED |
+  Warnings() is tested. The log call in main is not tested. |
+  | 40 | Preview returns warning codes only | segments_test.go:151 (asserts no
+  `message` key); frontend/src/lib/messages.spec.ts:20 | segments.go:63, 110 |
+  TESTED | |
+  | T1 | Rate ≤100 in any 1 s, measured at mock provider arrival before delay |
+  mockprovider_test.go:444 (TestWorkerWithSeededFaults reads
+  `requests.arrived_at`); worker_test.go:501 (fake provider) |
+  B/mockprovider/server.go:76 | TESTED | |
+  | T2 | Runes not bytes; Turkish forces UCS-2; GSM-7 extension = 2 |
+  validate_test.go:332, :386; B/content/smsenc_test.go:8 (TestEstimateSMS) |
+  validate.go:220 | TESTED | |
+  | T3 | `thinking` blocks before text | B/llm/stream_test.go:55
+  (TestStreamJSONReadsOnlyTextBlock) | B/llm (stream) | TESTED | |
+  | T4 | Human edit other % = warning; LLM other % = block |
+  validate_test.go:117, :130; campaign_test.go:163, :307 | validate.go:244 |
+  TESTED | |
+  | T5 | Lost-lease test proves no counter and no status change |
+  worker_test.go:520; fenced_test.go:61 | see #9 | TESTED | |
+  | T6 | SSE through Vite dev proxy | none (manual Playwright run,
+  DECISIONS.md:810) | B/httpapi/live.go:213 (X-Accel-Buffering) | NO TEST |
+  Manual check only. |
+  | R1 | Fact check `%30`, `30%`, `yüzde 30` table-driven | validate_test.go:51
+  (TestValidateDiscountFormats, 37 cases) | B/content/validate.go | TESTED | |
+  | R2 | Audience function has its own PG tests | I/audience_test.go (12 tests);
+  rows_test.go:73 (preview = fan-out) | audience.go:56 | TESTED | |
+
+  ### NO TEST
+  - #35: "A migration on main never changes" is a process rule. No CI guard
+  exists.
+  - T6: SSE through the Vite dev proxy. A manual Playwright run on 2026-11-29 is
+  the only proof. No automated test.
+
+  ### PARTIAL
+  - #26: CheckModel is tested. No test proves that the api fails at startup
+  (cmd/api/main.go:51).
+  - #27: Subject 80-rune check at generation has no test with `{{first_name}}`.
+  The email name budget on the subject is never tested.
+  - #28: Approval-time recheck with a longer first_name is tested for SMS only.
+  Subject is not tested.
+  - #37: The /readyz `mock_llm` flag is tested. The UI banner
+  (frontend/src/App.vue:29) has no Vitest spec.
+
+  ### Notes
+  - #38 and #39: The compose `127.0.0.1` bind and the startup log line are
+  config and wiring. Unit tests cannot cover them. The underlying functions have
+  tests.
+  - I did not edit any file. I did not run docker or make.
+
+⏺ Agent "Map CLAUDE.md invariants to tests" finished · 3m 16s
+
+⏺ Five parallel approves produced one 200 and four 409s, and the invariant
+  agent's report shows 40 tested, 4 partial and 2 untested items. I'm
+  spot-checking its claims next. · summary
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+⏺ Spot-checks confirm the agent's report on the lost-lease test, but no approval
+  test covers this subject. I'm running the remaining README and CLAUDE.md
+  commands in the background while I check the delivery result on the clean
+  stack. · summary
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+⏺ Delivery passed cleanly: all 935 rows sent with no failures and no duplicate
+  sends, even after 49 5xx errors, 2 429s and 4 lost responses that were safely
+  replayed. SSE through the Vite proxy is streaming unbuffered; I'm checking
+  per-second send rates at the mock provider next. · summary
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Max arrivals in any 1 s window: SMS 98, email 97. The limit is 100, so this
+  passes. While the remaining commands run, I collect file:line evidence for the
+  env key read and for the README items.
+
+  Searched for 1 pattern (ctrl+o to expand)
+
+⏺ No v-html in frontend/src. Seed has 5000 users. The key is read at
+  backend/internal/platform/config.go:33, and .env is optional at
+  docker-compose.yml:66-68. I wait for race, lint, vuln, audit, measure,
+  generate and migrate. Then I write the report.
+
+✻ Cooked for 4m 59s · done 3:52 PM
+
+※ recap: I am auditing the repo against case.md and writing docs/requirements-audit.md. make test, the clean stack, the live flow and the secret scan all pass. Next: wait for race, lint, vuln, audit and measure, then write the report. (turn off recaps in /config)
+
+⏺ Background command "Run race, lint, vuln, audit, measure, generate, migrate"
+  completed (exit code 0)
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ All checks pass, covering race tests, lint, vulnerabilities, audit (5 accepted
+  moderate findings), performance, generation and migrations. I'm writing the
+  report now. · summary
+
+⏺ Write(docs/requirements-audit.md)
+  ⎿  Wrote 178 lines to docs/requirements-audit.md
+      1 # Requirements audit
+      2 
+      3 - Date: 2026-11-29. Commit: `c689252` (main, clean tree).
+      4 - Scope: `docs/case.md`, the mail checklist (not in the repo) and
+         the CLAUDE.md invariants.
+      5 - Mode: report only. No code was changed.
+      6 - Evidence: a command or test run in this audit session, or a fil
+        e:line. Docs are not evidence.
+      7 - Status: PASS / PARTIAL / FAIL / OPEN (planned session) / NOT VE
+        RIFIED.
+     … +171 lines (ctrl+o to expand)
+
+⏺ The report says the scc-audit stack is stopped. I stop it now, without -v, and
+  check the repo tree.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Two changes in the repo were not made by me: backend/Dockerfile.migrate is
+  modified and backend/Dockerfile.merged-test is new. I'm checking what they are
+  and leaving them alone. · summary
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Two files changed outside this session during my runs, so test-race may have
+  built from the altered Dockerfile.migrate; I'm noting that caveat in the
+  report. · summary
+
+⏺ Update(docs/requirements-audit.md)
+  ⎿  Added 2 lines
+      25  | — | `make test-api` | — | Not run. Needs `ANTHROPIC_API_KEY`.
+           Spends tokens. |
+      26  | — | `make up`, `make down` | — | Not run as written. R1 is `d
+          ocker compose up --build` with the same file. |
+      27 
+      28 +Tree note: during the audit, a change from outside this session
+         + modified `backend/Dockerfile.migrate` (15:51) and added `backe
+         +nd/Dockerfile.merged-test` (16:08). R2 and R10 ran before 15:51
+         +. R3–R7 ran in the repo after it, so R3 (`migrate-test`) may ha
+         +ve used the changed file. R1, R8 and R9 used the clean clone of
+         + `c689252`. To confirm R3 on `c689252`, run `make test-race` ag
+         +ain on a clean tree.                                           
+      29 +                                                               
+      30  Port note: the owner's stack used host ports 8080, 5173, 8082.
+          R1 used an override file with `ports: !override` only (18080, 1
+          5173, 18082). The override changes no other setting. No `-v` wa
+          s used. The `scc-audit` stack was stopped after the audit. Its
+          volume `scc-audit_db-data` stays.
+      31 
+      32  ## 2. Checklist
+
+⏺ I wrote the audit to docs/requirements-audit.md. It is not committed. I fixed
+  nothing.
+
+  Final check: I compared the report table with the 10 checklist items. Each
+  status has a command result from this session or a file:line. I stopped the
+  audit stack without -v.
+
+  Results
+
+  #: C1
+  Item: Clean docker compose up, no .env (fresh clone, project scc-audit)
+  Status: PASS
+  ────────────────────────────────────────
+  #: C2
+  Item: make test
+  Status: PARTIAL: it passes without a key, but it has no -race. make
+    test-race passes on its own and covers 3 of 11 packages.
+  ────────────────────────────────────────
+  #: C3
+  Item: README/CLAUDE.md commands
+  Status: PARTIAL: lint, vuln, audit, measure, generate, migrate and secrets
+    all pass. make test-api not run (needs a key). README line 5 still says
+    "Status: skeleton".
+  ────────────────────────────────────────
+  #: C4
+  Item: DECISIONS.md, .env.example, ai-sessions/
+  Status: PASS
+  ────────────────────────────────────────
+  #: C5
+  Item: case.md requirements
+  Status: PARTIAL: there is no /health route (/healthz only, so /health gives
+    404). README has no architecture summary (FAIL) and does not list the
+    skipped bonus items.
+  ────────────────────────────────────────
+  #: C6
+  Item: Concurrency
+  Status: PARTIAL: the live checks pass. 5 parallel approves gave 1×200 and
+    4×409, with 1 approval row. Two-tab edits gave 200 + 409. The stale-lease
+    test passes. The double-approve and two-tab tests run one after the other,
+    not at the same time.
+  ────────────────────────────────────────
+  #: C7
+  Item: Error states
+  Status: PARTIAL: the API side has tests. The mock LLM cannot produce
+    refused, needs_review or 504 in the running stack. BriefScreen and
+    AudienceScreen have no spec.
+  ────────────────────────────────────────
+  #: C8
+  Item: Full UI flow
+  Status: NOT VERIFIED in a browser. The same flow through the API passes. SSE
+    through the Vite proxy is not buffered.
+  ────────────────────────────────────────
+  #: C9
+  Item: Invariants
+  Status: PARTIAL: 40 have tests, 4 are partial (model allowlist at startup,
+    subject length with {{first_name}} at generation and at approval, mock
+    banner), 2 have no test (migration rule, SSE through the proxy).
+  ────────────────────────────────────────
+  #: C10
+  Item: Secret scan
+  Status: PASS: 0 findings. 194 lines in ai-sessions/ show your local home
+    path, which includes your user name. Low risk.
+
+  Live delivery on the clean stack: 935 of 935 sent. unique_keys = 935, so
+  nothing was sent twice. The mock provider injected 49×5xx, 2×429 and 4 lost
+  responses, and all of them recovered. The highest rate in any 1 s window was
+  98 for SMS and 97 for email (limit 100).
+
+  Top fixes, by case weight (full list in section 6 of the report):
+  1. Add a seeded mock trigger so a reviewer can see refused, needs_review and
+     504 (touches D-09, your decision).
+  2. Rewrite README: architecture summary, list of skipped scope, remove the
+     skeleton line.
+  3. Decide on /health.
+  4. Add tests that approve and edit the same campaign at the same time.
+  5. Add specs for BriefScreen, AudienceScreen and the mock banner.
+
+  Section 7 of the report lists 13 manual browser checks for you.
+
+  Needs your attention:
+  - Two files changed during my runs, and I did not change them:
+    backend/Dockerfile.migrate (modified, 15:51) and
+    backend/Dockerfile.merged-test (new, 16:08). make test-race ran after the
+    first change and may have used it. Run make test-race again on a clean tree
+    to confirm that result.
+  - The volume scc-audit_db-data is still there. I need your OK before I remove
+    it.
+
+  result: Requirements audit is in docs/requirements-audit.md. 3 items pass, 6
+  are partial and the browser flow is not verified. Main gaps: README is stale
+  and has no architecture summary, there is no /health route, the mock LLM
+  cannot show refused/needs_review/504, and no test approves or edits the same
+  campaign at the same time.
+
+✻ Brewed for 2m 0s · done 4:10 PM
+
+※ recap: The requirements audit is finished and written to docs/requirements-audit.md: 3 items pass, 6 are partial and the browser flow is not verified. Next, please run make test-race again on a clean tree, because two Dockerfiles changed outside this session during my runs. (turn off recaps in /config)

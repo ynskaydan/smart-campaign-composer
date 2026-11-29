@@ -291,3 +291,87 @@ and an old stream snapshot that hid a confirmed cancel.
 What went wrong: I ran a requirements audit in a second session in the
 same folder at the same time. One session found a stash that it did not
 create. Lesson: one session per working tree, or a separate worktree and try to run long command byself, i may enter cycle that won't work. 
+
+## 10a-requirements-audit.txt
+
+I asked for a requirements audit. Report only, no fixes. The rule for
+evidence: a command or test run in this session, or a file:line. Docs are not
+evidence. The checklist was case.md plus the mail items that are not in the
+repo. The output is docs/requirements-audit.md.
+
+How it went:
+- **A separate stack.** My own stack held ports 8080, 5173 and 8082. Claude
+  ran the audit as a separate compose project (scc-audit) from a fresh clone
+  of main, with only the host ports changed and no `-v`. The stack came up
+  with no .env.
+- **Invariants mapped to tests.** A subagent mapped each CLAUDE.md invariant
+  to a test and an implementation line. Result: 40 tested, 4 partial, 2 with
+  no test (the "migrations never change" rule and SSE through the Vite
+  proxy). Claude spot-checked the lost-lease claim itself.
+- **Live checks on the clean stack.** 5 parallel approves gave 1 x 200 and
+  4 x 409, with one approval row. Two tabs editing gave 200 and 409. Delivery
+  sent 935 of 935 rows with 935 unique keys, so nothing was sent twice. The
+  mock provider injected 49 5xx, 2 429 and 4 lost responses, and all of them
+  recovered. The highest arrival rate in any 1 s window was 98 for SMS and 97
+  for email (limit 100).
+- **Commands and scan.** make test, test-race, lint, vuln, audit, measure,
+  generate, migrate and secrets all passed. gitleaks found nothing in the
+  history or the working tree. A pattern check found my local home path in
+  194 lines of ai-sessions/. Not run: make test-api (it needs a key and
+  spends tokens).
+- **Result.** 3 items PASS, 6 PARTIAL, and the browser flow NOT VERIFIED
+  (the same flow through the API passes). The main gaps: README says
+  "skeleton" and has no architecture summary or list of skipped scope; there
+  is no /health route (only /healthz); the mock LLM cannot show refused,
+  needs_review or 504; no test approves or edits one campaign at the same
+  time; BriefScreen, AudienceScreen and the mock banner have no spec. The
+  report also lists 13 manual browser checks for me.
+
+## 10b-audit-gaps.txt
+
+I used the audit from 10a to close three gaps and nothing else: a /health
+alias, mock LLM triggers for refused, needs_review and the 504 timeout, and
+tests that approve and edit the same campaign at the same time. I asked for
+plan mode first. The README stayed for the next step.
+
+My decisions:
+- I approved six fixed markers in the brief, one per state and per call, for
+  example `[[mock:segment-refused]]`. The markers are per call because the
+  stored brief goes to the content call. A timeout returns at once. A
+  needs-review marker runs the real repair loop. Only the mock reads them.
+- The concurrency tests start 8 approves, then 10 rounds of 4 approvers and
+  4 editors. They assert one winner, a conflict for the rest and a database
+  state that matches the winner. They have no wall-clock bound.
+- The reviewer gave 1 WARN: the new tests run `TRUNCATE ... CASCADE` on
+  whatever TEST_DATABASE_URL points to. I accepted it. testURL now fails
+  unless the database name ends in `_test`.
+- I kept the D-09 bullet for the markers. 
+
+What Claude said: it wrote the mock code before the tests, against the plan.
+When I asked whether it had processed all of the audit, it answered no and
+listed what stays open: the README, make test-api, two missing test groups,
+a CI guard for migrations, `-race` in CI, three frontend specs, the home
+paths in ai-sessions/ and the manual browser checks. It did not run the
+stack, so the new states are not checked in the browser.
+
+## 10c-code-quality-review.txt
+
+I asked for a read-only code quality review of the whole repo. It found
+no must-fix item, 11 should-fix items and some nits.
+
+My decisions:
+- I asked for four fixes first: the seed used its own transaction (a
+  CLAUDE.md rule), the write after a send shared the send's timeout, an
+  SQL helper took a plain string, and a button depended on a Turkish
+  error text.
+- I added the dead code and the mechanical duplication. Test and code
+  quality is 15% of the score, and the tests make these changes safe.
+- I did not accept every dead-code finding. Anthropic.baseURL stays:
+  the D-01 security test reads it. For Decision.Deadline I asked Claude
+  to check first. It stays: it is the only direct test of the D-08
+  deadline rule.
+- I did not split the large functions (handle, Approve, Validate). A
+  late refactor of core paths adds risk.
+- After the fixes, I asked for a second review of the diff only. It
+  found one new issue that the cleanup made: an exported, mutable
+  channel list. I asked to fix it and two small frontend nits.

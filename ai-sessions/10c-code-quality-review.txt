@@ -1,0 +1,963 @@
+▗ ▗   ▖ ▖  Claude Code v2.1.332
+           Sonnet 5.5 · Claude Team
+ ▘▘   ▝▝   ~/Desktop/workspace/smart-campaign-composer/ai-sessions
+
+⚠ Your login expires in 3 days · run /login to renew
+
+❯ /model                                                                        
+  ⎿  Set model to Sonnet 5.5 and saved as your default for new sessions
+
+❯ review the code quality of the repo against main's first commit.              
+  read-only. do not change files.                                               
+  check: readability, function size, naming, duplication, error                 
+  handling, dead code, test quality (do the tests check behavior or             
+  only call the code), and CLAUDE.md module rules.                              
+  list findings by file and line, with severity: must fix / should fix /        
+  nit. say "no finding" if a category is clean. do not invent findings.         
+
+⏺ I start with the size of the repo and the first commit.
+
+  Searched for 1 pattern, read 13 files, listed 1 directory, ran 5 shell commands (ctrl+o to expand)
+
+⏺ Status: I read delivery, provider and campaign. Next I read httpapi, content,
+  segment, llm, platform, the commands, then the frontend and tests.
+
+  Searched for 1 pattern, read 23 files, ran 5 shell commands (ctrl+o to expand)
+
+⏺ Status: backend source and test review is done. I now check the audience test
+  helpers and the frontend.
+
+  Read 6 files, ran 4 shell commands (ctrl+o to expand)
+
+⏺ Code quality review of main since the first commit (e509a42)
+
+  No files changed. The first commit holds docs only. So the review covers all
+  code (196 files, about 7.6k source lines).
+
+  Coverage: I read in full:
+  - All backend production code except small files in segment, content, platform
+    and mockprovider.
+  - The SQL queries, migrations and store (only its generated header).
+  - Most Vue screens.
+  - About 15 test files, plus an assertion scan of all Go tests.
+
+  I did not read these:
+  - segment/{decode,rule,schema,text,prompt}.go
+  - content/{prompt,schema}.go
+  - platform/{lock,db,worker_config}.go
+  - mockprovider/{config,fault,store,migrate}.go
+  - db/queries, db/migrations
+  - Frontend App.vue, BriefScreen, route.ts, sse.ts, stats.ts, draft.ts, and the
+    small components
+
+  I did not run make test or make lint.
+
+  Summary by category
+
+  ┌────────────────────────┬─────────────────────────────────────┐
+  │        Category        │               Result                │
+  ├────────────────────────┼─────────────────────────────────────┤
+  │ Must fix               │ No finding                          │
+  ├────────────────────────┼─────────────────────────────────────┤
+  │ Readability            │ 4 nits                              │
+  ├────────────────────────┼─────────────────────────────────────┤
+  │ Function size          │ 3 should fix, 5 nits                │
+  ├────────────────────────┼─────────────────────────────────────┤
+  │ Naming                 │ 3 nits                              │
+  ├────────────────────────┼─────────────────────────────────────┤
+  │ Duplication            │ 2 should fix, 6 nits                │
+  ├────────────────────────┼─────────────────────────────────────┤
+  │ Error handling         │ 1 should fix, 3 nits                │
+  ├────────────────────────┼─────────────────────────────────────┤
+  │ Dead code              │ 4 nits                              │
+  ├────────────────────────┼─────────────────────────────────────┤
+  │ Test quality           │ 3 should fix, 3 nits                │
+  ├────────────────────────┼─────────────────────────────────────┤
+  │ CLAUDE.md module rules │ 1 should fix. The other rules pass. │
+  └────────────────────────┴─────────────────────────────────────┘
+
+  Should fix
+
+  1. backend/cmd/seed/main.go:33-36
+     - The code opens its own transaction with conn.Begin and defer tx.Rollback.
+       CLAUDE.md says "Transactions: platform.WithTx".
+     - A *pgx.Conn satisfies platform.Beginner. Use WithTx.
+     - Remove the //nolint:errcheck too.
+  2. backend/internal/delivery/worker.go:232 (inside handle)
+     - dbCtx has a 10 s timeout. It starts before Sender.Send. The send uses up
+       to 5 s of it.
+     - A slow DB after a send can then fail MarkSent with a timeout. The row is
+       re-sent after the lease expires. The idempotency key limits the damage.
+     - Create the write context after Send returns.
+  3. backend/internal/delivery/worker.go:228-296
+     - handle is about 70 lines. It loads the campaign, checks consent, builds
+       the message, checks the pause, sends, and then branches on the outcome.
+     - Split it into "prepare" and "settle" steps.
+     - w.finish(ch, "x", lease)(MarkX(...)) calls a closure straight after
+       creating it. It is hard to read. Use a normal method: w.settle(ch, 
+       "sent", lease, changed, err).
+     - The result strings "sent", "failed", "retry" and "skipped" are bare
+       literals. They feed metric labels. Make them constants.
+  4. backend/internal/campaign/approve.go:64-150
+     - Approve is a closure of about 85 lines.
+     - Lines 68-77 (lock, ErrNoRows, version check) are copied in Cancel, lines
+       158-167. Extract lockAt(ctx, q, id, version).
+  5. backend/internal/content/validate.go:237-324
+     - Validate is about 90 lines with 3 exit paths and mutable state (found,
+       out, other, format).
+     - Extract the per-field check and the discount-presence check.
+     - The add func(field, code string, sev Severity, msg string) type is
+       spelled out 3 times (lines 239, 329, 339). Define a named type.
+  6. Brief and feedback limits are checked in 3 places, with hard-coded numbers 
+     in the text.
+     - Places: httpapi/campaigns.go:56, httpapi/segments.go:31,
+       campaign/campaign.go:94.
+     - The messages say "1 ile 2000" (campaigns.go:57, segments.go:32) and "en
+       fazla 500" (campaigns.go:101). They do not use MaxBriefRunes or
+       MaxFeedbackRunes. A limit change makes the text wrong.
+     - segment.MaxBriefRunes and content.MaxBriefRunes are two constants with
+       the same value (generate.go:19 and :28).
+     - Fix: one helper in httpapi with the constants in the text. Keep both
+       package constants only if the owner wants segment and content independent
+       (D-11).
+  7. backend/internal/delivery/audience.go:102-110
+     - aggregate(…, agg string) builds "SELECT "+agg+" FROM ("+sql+") a". Today
+       only two constants are passed.
+     - The parameter type string lets a caller pass a value. That matches the
+       "SQL built with string concat" forbidden pattern.
+     - Make agg an unexported type, for example type aggregateExpr string, with
+       only the two constants.
+  8. frontend/src/screens/ContentScreen.vue:202
+     - v-if="/yenileyin/.test(error)" shows the Refresh button by matching
+       Turkish UI text. If someone edits the message, the button disappears.
+     - Keep a stale flag, as ApproveScreen.vue:20 does.
+  9. Test gaps (frontend).
+     - No spec exists for AudienceScreen.vue, BriefScreen.vue, api/client.ts
+       (token fallback, 401 handler, error mapping) or TokenDialog.vue.
+     - AudienceScreen holds real logic: stale, canContinue, city toggle order
+       and the all_empty block.
+  10. Test quality: upper wall-clock bounds, which your own rule forbids.
+      - provider/client_test.go:154: time.Since(start) > 2*time.Second. This is
+        a third bound. It is not one of the two you kept on purpose.
+      - Already known and kept by the owner:
+        tests/integration/worker_test.go:584 (shutdown 5 s) and
+        delivery/limiter_test.go:98 (Wait 1 s).
+  11. Test quality: absence checked by sleeping.
+      - tests/integration/worker_test.go:460 (Sleep(300ms) // a wrong retry 
+        would show now) and :552 (Sleep(500ms)) wait a fixed time and then
+        assert nothing happened.
+      - This is slow, and it passes on a fast machine if the bug is slow. Use a
+        hook that signals the event, or poll with a deadline.
+      - Other sleeps: claim_test.go:74,111, worker_test.go:274,
+        live_test.go:104.
+
+  Nits
+
+  Readability
+  - llm/anthropic.go:15-19: the doc comment of type Anthropic sits above const 
+    defaultBaseURL. The type has no doc comment.
+  - content/partial.go:194-199: readEscape has a hard condition: i+6 >= len(b) 
+    || (i+7 >= len(b) && b[i+6] == '\\'). Name the cases.
+  - LiveScreen.vue:67-68: the comment "A cancel that the api confirmed wins…"
+    sits above hasFailures. It belongs to campaignStatus.
+  - LiveScreen.vue:131-132,112: nested ternaries in the template and in
+    stateClass. Move them to computed values.
+
+  Function size
+  - httpapi/campaigns.go:89-166 (generateContent, about 78 lines) and
+    httpapi/live.go:181-258 (streamCampaign, about 75 lines). Extract an SSE
+    writer type.
+  - cmd/api/main.go:43-141: run is about 100 lines. Move the snapshot closure
+    and server start into helpers.
+  - mockprovider/server.go:73-145: the send closure is about 70 lines.
+  - ContentScreen.vue:78-144: generate is about 65 lines with a large switch.
+
+  Naming
+  - Four overlapping DB interfaces: store.DBTX, delivery.Querier,
+    delivery.LockQuerier, campaign.DB.
+  - campaign.DB (campaign.go:53) only embeds store.DBTX. Use store.DBTX.
+  - httpapi.warning (segments.go:64) has the same shape as campaign.Warning.
+    httpapi.channelCounts repeats delivery.Counts with JSON tags.
+
+  Duplication
+  - delivery.Channel lists []Channel{SMS, Email} in 3 places: audience.go:104,
+    rows.go:28, worker.go:28.
+  - The if ch == SMS { c.SMS = n } else { c.Email = n } pattern appears in
+    audience.go:113 and rows.go:38. Add Counts.Set(ch, n).
+  - The error "delivery: unknown channel %q" appears 6 times (audience.go,
+    ledger.go, lock.go, render.go, provider/client.go).
+  - The SSE header block (Content-Type, Cache-Control, X-Accel-Buffering) is in
+    campaigns.go:114-118 and live.go:211-215.
+  - "bad_request" with "Geçersiz istek gövdesi." appears 7 times in httpapi.
+  - The llm mock calls mockTrigger(brief, callContent) twice
+    (mock_content.go:30,36). The brief extraction is copied (mock.go:44-47,
+    mock_content.go:26-29).
+  - The city list exists in 3 places: segment.Cities, llm.mockCities,
+    AudienceScreen.vue:9. The mock has a sync test, as its comment says. I did
+    not find one for the frontend list.
+  - The stop-reason switch, ErrMaxTokens, ErrRefused and the repair prompt text
+    are in both segment and content. This looks intentional (D-11, "segment owns
+    its repair loop"). No action needed.
+  - client.ts:61-70 and :100-107: the same fetch, AbortError and network
+    try/catch.
+
+  Error handling
+  - httpapi/router.go:88: readyz drops the Ping error without logging. Add
+    slog.Warn.
+  - client.ts:110-114: an SSE event that is not JSON is skipped without a trace.
+  - campaign/campaign.go:102: the json.Marshal error is returned without a wrap.
+
+  Dead code
+  - delivery.Outcome.Replayed (send.go:50) is set in provider/client.go:109. No
+    production code reads it. Only tests do.
+  - delivery.Decision.Deadline (schedule.go:47) is written and never read in
+    production.
+  - llm.Anthropic.baseURL (anthropic.go:24) is read only in
+    anthropic_test.go:132.
+  - llm/anthropic.go:46 has "high" in efforts. No caller uses it.
+  - client.ts:126 has export type { Snapshot }. No file imports it from there.
+    The comment at :118 names streamStats, but the function is openStream.
+  - delivery/audience.go:69: the comment says "The fan-out will wrap it".
+    CreateRows already does.
+
+  Test quality
+  - content/partial_test.go:125 TestParserBrokenInput only checks that the
+    parser does not panic. That is a valid fuzz-style check. Add a check that
+    the reported prefix never shrinks.
+  - tests/integration/audience_test.go: the scan reported zero assertions in 7
+    tests. This is a false alarm. They assert through wantCounts(...).
+  - Mixed API error text language: Turkish message strings in httpapi versus
+    "the frontend owns the text" in CLAUDE.md. Codes are used for previews, not
+    for all errors.
+
+  What passes
+
+  - Test quality (general): the tests I read check behavior.
+    - fenced_test.go proves that a stale lease changes no status, no counter and
+      no error text, as CLAUDE.md requires.
+    - worker_test.go checks the stale-worker case (lease_version 3, sent counter
+      1, request counter 2).
+    - httpapi tests use fakes of the consumer interface.
+  - Module rules (checked by grep):
+    - Fragment{ literals only in segment (all.go, compile.go).
+    - delivery does not import llm.
+    - No app package imports mockprovider.
+    - segment and content import no db, HTTP or SDK.
+    - Every //nolint has a reason.
+    - No TODO or FIXME markers.
+    - internal/store carries the "Code generated" header.
+    - No SQL built with request values. All dynamic SQL is fixed fragments with
+      $n.
+  - Dependencies: x/text has owner approval (DECISIONS lines 298, 355). x/time
+    is in D-08.
+
+  If you want, I can start with items 2, 6 and 8. They carry the most risk.
+
+✻ Cooked for 4m 0s · done 8:17 PM
+
+※ recap: You asked for a read-only code quality review of the repo against the first commit. It is finished and reported, with no must-fix findings and 11 should-fix items. Next, you choose which to fix first. I suggested the worker write timeout, the brief limit checks, and the ContentScreen refresh button. (turn off recaps in /config)
+
+❯ please fix 1,2,7,8. for 2, a test that a slow send does not eat the write     
+  timeout. remove dead codes or use in real use(replayed in a log line) but i   
+  see that some of your finding is not deadcode llm.anthropic.baseurl do not    
+  delet because it check security. please check delivery.decision.deadline      
+  before make action.  fix the stale comments,                                  
+  Counts.Set, one channel list, SSE header helper,                              
+     bad_request helper, one unknown-channel error, the double                  
+     mockTrigger call, the client.ts fetch block. limit texts use the           
+     constants (keep both MaxBriefRunes, D-11).                                 
+  4. from 3 and 4: result labels as constants, the finish closure as a          
+     method, lockAt. do not split handle, Approve or Validate.                  
+  skip the rest. at the end: make test-race, make lint, the reviewer.           
+  n                                                                             
+
+⏺ I start with the checks you asked for: Decision.Deadline, the test helpers,
+  and the places that use the strings I will change.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Decision.Deadline stays. schedule_test.go:101 asserts it. It is the only
+  direct check of the effective deadline that the D-08 rules use. I make no
+  change there.
+
+  Now the delivery changes.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Now worker.go: result constants, the settle method, the write context after
+  the send, and the replay log line.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ The build passes. Next: provider, campaign (lockAt), llm, and the seed
+  command.
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+⏺ Update(~/Desktop/workspace/smart-campaign-composer/backend/cmd/seed/main.go)
+  ⎿  Removed 1 line
+      32 
+      33    var ds Dataset
+      34    err = platform.WithTx(ctx, conn, func(tx pgx.Tx) error {
+      35 -                                                               
+      35      // Block a second seed run until this transaction ends.
+      36      if _, err := tx.Exec(ctx, "LOCK TABLE users IN SHARE ROW EX
+          CLUSIVE MODE"); err != nil {
+      37        return err
+
+⏺ Now httpapi: the bad-request helper, the limit texts, and the SSE header
+  helper.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Now the test: a slow send must not use up the write timeout. I add the option
+  to the test helper and the test.
+
+  Ran 3 shell commands (ctrl+o to expand)
+
+⏺ My empty cat >> created a stray file, internal/delivery/audience_test.go. I
+  remove it.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Backend unit tests pass. Now the frontend.
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+⏺ The edits are done. Now make test, then make test-race and make lint. I run
+  them one after another because they share the Docker database.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ make test passes. make test-race failed on a registry network timeout while
+  pulling the base image. make lint shows 1 staticcheck issue.
+
+  Searched for 1 pattern (ctrl+o to expand)
+
+⏺ My test caused the lint issue (TryLock(nil, …)). I fix the test, then run lint
+  and race again.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Race tests pass. The BSD sed failed, so the lint fix did not apply. I use Edit
+  instead.
+⏺ Update(~/Desktop/workspace/smart-campaign-composer/backend/internal/delivery/a
+        udience_unit_test.go)
+  ⎿  Added 1 line, removed 1 line
+      64    if !errors.Is(err, ErrUnknownChannel) || !strings.Contains(er
+          r.Error(), `"fax"`) {
+      65      t.Fatalf("err = %v, want ErrUnknownChannel with the channel
+           name", err)
+      66    }
+      67 -  if _, err := TryLock(nil, nil, Channel("fax")); !errors.Is(er
+         -r, ErrUnknownChannel) {                                        
+      67 +  if _, err := TryLock(context.Background(), nil, Channel("fax"
+         +)); !errors.Is(err, ErrUnknownChannel) {                       
+      68      t.Fatalf("TryLock err = %v, want ErrUnknownChannel", err)
+      69    }
+      70  }
+  ⎿  PostToolUse:Edit hook reported a problem
+     ["$CLAUDE_PROJECT_DIR"/.claude/hooks/go-check.sh]: go vet failed in 
+     /Users/ynskaydan/Desktop/workspace/smart-campaign-composer/backend/internal
+     /delivery:
+     # github.com/ynskaydan/smart-campaign-composer/backend/internal/delivery
+     # [github.com/ynskaydan/smart-campaign-composer/backend/internal/delivery]
+     vet: ./audience_unit_test.go:67:23: undefined: context
+
+⏺ Update(~/Desktop/workspace/smart-campaign-composer/backend/internal/delivery/a
+        udience_unit_test.go)
+  ⎿  Added 1 line
+      1  package delivery
+      2 
+      3  import (
+      4 +  "context"                                                     
+      5    "errors"
+      6    "strings"
+      7    "testing"
+
+⏺ The hook error came from the first edit alone. The second edit adds the
+  import. Now a check that the new test fails when the bug returns. I
+  temporarily make the write reuse the pre-send context.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ With the old behavior the new test fails
+  (TestWorkerSlowSendDoesNotUseUpTheWriteTimeout). I restored worker.go. Now the
+  final full runs.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ make test exited with 2. I check why while the rest runs in the background.
+
+  Searched for 1 pattern (ctrl+o to expand)
+
+⏺ The Go tests passed; the frontend failure is a Docker registry TLS timeout
+  rather than a code problem. I'm waiting for the background run, then rerunning
+  make test-frontend. · summary
+
+⏺ Monitor(Wait for lint and race runs to finish)
+  ⎿  Monitor started · task bn3dd2e8i · timeout 10m
+
+⏺ Monitor(Wait for background make runs to end)
+  ⎿  Monitor started · task bcx9hikds · timeout 10m
+
+⏺ The lint and race runs are still going. I wait for the notice.
+
+✻ Sautéed for 27m 47s · done 8:55 PM
+
+※ recap: Goal: apply your approved fixes and cleanups, then verify with tests, race, lint and the reviewer. Go tests passed, but the frontend step hit a Docker registry timeout. Lint and race are still running, and next I rerun make test-frontend, then the security-reviewer. (turn off recaps in /config)
+
+⏺ Background command "Run make test, lint, test-race" completed (exit code 0)
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Monitor "Wait for background make runs to end" stream ended
+
+⏺ Monitor "Wait for lint and race runs to finish" stream ended
+
+⏺ All checks pass: the Go tests, the frontend tests (58), lint, and the race
+  tests. Next is the security reviewer on the diff.
+
+⏺ security-reviewer(Security review of working-tree diff)
+  ⎿  Backgrounded agent (↓ to manage · ctrl+o to expand)
+
+⏺ The reviewer is still running. I do not know its result yet. I wait for its
+  report before I say anything about it.
+
+✻ Sautéed for 15s · done 9:01 PM
+
+› Message from security-reviewer
+  Review of the uncommitted diff (backend, frontend; ignored ai-sessions/ and
+  docs/requirements-audit.md).
+
+  Result: no BLOCK or WARN findings. Two NOTE items.
+
+  NOTE 1: backend/internal/delivery/worker.go, handle, around the `dbCtx,
+  cancelDB := w.dbContext(sendCtx)` line.
+  - `preCtx` is created before the send and stays alive until `handle` returns.
+  - It is only used before the send, so it cannot starve the write. Behavior is
+  correct.
+  - Both `defer cancel` calls run at return. This is fine.
+  - The `sendCtx.Err() != nil` check still comes before the write. `held.keep`
+  and the shutdown release are unchanged. Lease fencing is intact.
+
+  NOTE 2: frontend/src/screens/ContentScreen.vue, `case 'error'` in the stream
+  switch.
+  - It sets `error.value` directly and does not call `fail()`.
+  - An SSE `error` event with code `version_conflict` or `not_editable` would
+  not show the Refresh button.
+  - The backend sends a separate `conflict` event for that case, and `conflict`
+  now goes through `fail()`. So this is not a current bug. It only matters if
+  the backend later sends those codes in `error` events.
+
+  Areas checked, no finding:
+
+  - SQL and segment:
+    - `aggregateExpr` is an unexported type. Only the two constants have it.
+    - `"SELECT "+string(agg)+...` still concatenates only fixed constants. No
+  request value reaches it.
+    - `Counts.Set` ignores unknown channels. `ErrUnknownChannel` is used
+  consistently in `AudienceQuery`, `Claim`, `ConsentOK`, `TryLock`,
+  `BuildMessage` and the provider client.
+    - `CreateRows` and the preview use the same `AudienceQuery`. There is no new
+  `Fragment{` literal outside the segment package (the one in the test file is
+  test-only).
+    - No edits to `internal/store`.
+  - Delivery:
+    - Every status write still goes through the fenced `Mark*` and `Requeue`
+  functions with `lease_version`.
+    - `settle` calls `Recorder.Delivered` only when `changed` is true and `err`
+  is nil. Counter and lost-lease behavior are the same as the old `finish`
+  closure.
+    - The replay log is `Info`. It records the delivery id and idempotency key
+  only, with no secrets.
+    - The idempotency key is untouched.
+    - `Requeue` during a 429 pause still uses the fenced update.
+    - `DBTimeout` defaults to 10 s.
+    - A new integration test covers the slow-send write.
+  - campaign/approve.go:
+    - `lockAt` keeps the same order: lock, then the version check. `ErrNotFound`
+  and `ErrConflict` are unchanged for both Approve and Cancel.
+    - The `Version` of the content-change queries is untouched.
+  - cmd/seed/main.go:
+    - It now uses `platform.WithTx`. Locking and the already-seeded path are
+  preserved.
+    - The `ds.Users == nil` check correctly skips the "done" log on a seeded
+  database.
+  - httpapi:
+    - `badBody`, `briefLimitMessage` and `startEventStream` are refactors with
+  the same output.
+    - `startEventStream` sets no `WriteTimeout`.
+    - The limit constants are used for both texts.
+  - llm:
+    - The `high` effort is removed. Only `low` and `medium` remain. There is
+  still no `thinking` parameter or `tool_choice`.
+    - The mock trigger is evaluated once, with the same behavior.
+    - The `baseURL` guard comment is intact.
+  - provider/client.go: the unknown-channel text only changes the error string.
+  - frontend:
+    - There is no `v-html`.
+    - The `stale` flag is set only from `ApiError` codes and is reset on load,
+  generate and save.
+    - The `send` helper keeps the abort pass-through.
+    - New tests cover the stale and non-stale cases.
+  - Secrets: no key, token or `.env` change. No change to `ai-sessions/` or
+  `docs/case.md`.
+
+  BLOCK: 0, WARN: 0 (NOTE: 2)
+
+⏺ The work is done. I did not commit, because you did not ask for a commit. The
+  reviewer found no BLOCK and no WARN.
+
+  What changed
+
+  You asked for these (1, 2, 7, 8):
+  - 1. Seed: cmd/seed/main.go now uses platform.WithTx. The //nolint:errcheck is
+    gone.
+  - 2. Write timeout: the write after a send now gets its own timeout. worker.go
+    adds WorkerConfig.DBTimeout (default 10 s). The new test is
+    TestWorkerSlowSendDoesNotUseUpTheWriteTimeout. It passes. With the old
+    behavior put back, it fails.
+  - 7. Aggregate: aggregate takes the unexported type aggregateExpr. Only the
+    two constants have that type.
+  - 8. ContentScreen: a stale flag replaces the /yenileyin/ text match. Three
+    new specs cover it.
+
+  Dead code and stale comments:
+  - Outcome.Replayed is now used in a log line in worker.go.
+  - llm.Anthropic.baseURL is kept.
+  - The unused "high" effort is removed.
+  - The unused Snapshot re-export in client.ts is removed.
+  - The stale comments in audience.go, client.ts, anthropic.go and
+    LiveScreen.vue are fixed.
+  - Decision.Deadline is kept. schedule_test.go:101 asserts it. It is the only
+    direct check of the effective deadline for D-08.
+
+  Your list (3 and 4):
+  - Counts.Set, one Channels list, and one ErrUnknownChannel (also used in
+    provider).
+  - startEventStream, badBody and briefLimitMessage in httpapi. The limit texts
+    use the constants. Both MaxBriefRunes are kept.
+  - One mockTrigger call in mock_content.go.
+  - A send helper in client.ts.
+  - ResultSent, ResultRetry, ResultFailed and ResultSkipped constants.
+  - The finish closure is now the settle method.
+  - lockAt in campaign/approve.go.
+  - I did not split handle, Approve or Validate.
+  - I added two small unit tests: TestCountsSet and
+    TestUnknownChannelUsesOneError.
+
+  Checks
+
+  ┌───────────────────┬──────────────────────────────────────────────────────┐
+  │       Check       │                        Result                        │
+  ├───────────────────┼──────────────────────────────────────────────────────┤
+  │ make test         │ Go passes. Frontend passes (58 tests, 7 files).      │
+  ├───────────────────┼──────────────────────────────────────────────────────┤
+  │ make test-race    │ Passes.                                              │
+  ├───────────────────┼──────────────────────────────────────────────────────┤
+  │ make lint         │ Passes. It first failed on my own test (TryLock(nil, │
+  │                   │  …)). I fixed that.                                  │
+  ├───────────────────┼──────────────────────────────────────────────────────┤
+  │ security-reviewer │ BLOCK 0, WARN 0, NOTE 2.                             │
+  └───────────────────┴──────────────────────────────────────────────────────┘
+
+  Docker had a registry TLS timeout twice. I ran make test-frontend again and it
+  passed.
+
+  Reviewer notes
+
+  - Note 1: preCtx stays alive until handle returns. It is not used after the
+    send. No action needed.
+  - Note 2: in ContentScreen.vue, the stream error case does not call fail().
+    This is not a bug today. The backend sends version_conflict through the
+    separate conflict event. I left it as it is. I can route the error case
+    through fail() if you want.
+
+  Decision for you: do you want a commit? I would make it a code commit with an
+  STE message and no Claude attribution.
+
+✻ Sautéed for 7s · done 9:01 PM
+
+⏺ Agent "Security review of working-tree diff" finished · 23s
+
+※ recap: Goal: improve the repo's code quality; I fixed items 1, 2, 7 and 8 plus the duplication and dead-code cleanups. All checks pass and the reviewer found no blockers. Next: you decide whether I commit these uncommitted changes. (turn off recaps in /config)
+
+❯ review only the diff of the last commit. read-only.                           
+  did the cleanup change any behavior, or add new duplication?                  
+  list only real findings, with file and line. "no finding" if clean.           
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ No cleanup commit exists. HEAD is b3a9759, an older test commit. The cleanup
+  is still uncommitted, so I review the working-tree diff against HEAD.
+
+  Ran 3 shell commands (ctrl+o to expand)
+
+⏺ Review of the cleanup diff
+
+  Note on scope: there is no cleanup commit. HEAD is b3a9759, an older test
+  commit. I reviewed the uncommitted working-tree diff against HEAD (23 files).
+  I changed no files.
+
+  Behavior changes
+
+  Intended, no problem:
+  - The write after a send gets its own timeout (worker.go:288-290).
+  - The replay log line (worker.go:300-302).
+  - "high" is no longer accepted as an effort (anthropic.go). No caller used it.
+
+  Unchanged, by reading the code:
+  - lockAt: same order (lock, ErrNotFound, wrapped error, version check).
+  - settle: same logic as finish.
+  - mockTrigger is pure, so calling it once instead of twice changes nothing.
+  - The SSE headers are the same.
+  - The limit texts are the same, because the constants are 2000 and 500.
+
+  Small changes in behavior:
+  - backend/internal/provider/client.go:77:
+    - The last_error text for an unknown channel now starts with delivery: 
+      unknown channel. Before, it was unknown channel.
+    - It is nearly unreachable, because BuildMessage rejects an unknown channel
+      first.
+  - backend/cmd/seed/main.go:33,85:
+    - The "already seeded" path now commits an empty transaction. It used to
+      roll back. The result is the same.
+    - ds.Users == nil is the sentinel for "already seeded". It is implicit. A
+      returned bool is clearer.
+
+  New duplication and design
+
+  1. Should fix: backend/internal/delivery/audience.go:24 exports a mutable 
+     global.
+     - var Channels = []Channel{SMS, Email} is exported. Only delivery uses it
+       (worker.go:89,104, rows.go:28, audience.go:126).
+     - Any importer can change it. That would change the fan-out, the preview
+       counts and the worker together.
+     - The old channels in worker.go and the inline lists were not exported.
+     - Fix: make it unexported (channels).
+  2. Nit: two stale-code lists in the frontend.
+     - frontend/src/screens/ContentScreen.vue:13 has STALE_CODES = 
+       ['version_conflict', 'not_editable'].
+     - ApproveScreen.vue:98 has its own list: ['version_conflict', 
+       'not_approvable', 'not_editable'].
+     - Two screens now decide "stale" in two places with different sets.
+  3. Nit: ContentScreen.vue:134 is inconsistent with fail().
+     - The stream error case builds its text itself: errorText(new ApiError(0, 
+       …)). It does not call fail().
+     - The conflict case on the same stream does call fail().
+     - It is not a bug today, because the backend sends conflict as its own
+       event.
+
+  Clean
+
+  - Repeated strings: no finding. The "bad_request" text, the SSE headers, the
+    unknown-channel error and the Counts assignment now each exist once.
+  - Dead code added: no finding.
+  - Tests: no finding. The new tests assert behavior. The slow-send test fails
+    when the old behavior returns, as I checked.
+
+✻ Cooked for 10m 11s · done 9:11 PM
+
+❯ make Channels unexported. also fix 2 (one shared stale-code list in           
+  lib, used by both screens) and 3 (route the stream error through              
+  fail()). rerun make test. then commit as one code commit. STE message:        
+  name the fix (write timeout after send) first, then the cleanups.             
+  Ran 2 shell commands (ctrl+o to expand)
+
+⏺ make test passes (61 frontend tests) and make lint shows 0 issues. CLAUDE.md
+  requires the reviewer on the final diff before a code commit. I run it now.
+
+⏺ security-reviewer(Security review of final diff before commit)
+  ⎿  Backgrounded agent (↓ to manage · ctrl+o to expand)
+
+⏺ The reviewer is still running. I commit only after its report shows no BLOCK.
+
+✻ Sautéed for 3m 6s · done 9:15 PM
+
+› Message from security-reviewer
+  No BLOCK or WARN findings in the uncommitted diff. I read the whole diff
+  (backend and frontend) against the CLAUDE.md invariants. Nothing was run, so
+  the tests were not executed.
+
+  Checked areas and results:
+
+  - **Worker write timeout (`DBTimeout`, `dbContext`):**
+    - `dbContext` uses `context.WithoutCancel(sendCtx)` plus a timeout. `preCtx`
+  covers the pre-send checks. A new `dbCtx` is created after the send.
+    - The write after a send no longer shares the pre-send time budget. This is
+  correct.
+    - The abort path `sendCtx.Err() != nil` still returns before writing and
+  keeps the lease for the shutdown release. No invariant is broken.
+    - The new integration test `TestWorkerSlowSendDoesNotUseUpTheWriteTimeout`
+  asserts lease_version 1, attempts 1 and one `sent` counter. It uses a
+  lower-bound sleep only.
+  - **`settle` method:**
+    - It replaces `finish`.
+    - The recorder `Delivered` is called only when `err == nil` and `changed ==
+  true`. Error: log and no counter. 0 rows: warn and no counter.
+    - All the `Mark*` calls pass the lease, so the fenced `lease_version` update
+  is kept.
+    - The `Requeue` path under a pause still uses the fenced update.
+  - **Consent at send time:** `ConsentOK` is still called before the send, on
+  `preCtx`.
+  - **`lockAt`:** It uses the same `LockCampaign`, the same version check and
+  the same error mapping (`ErrNotFound`, `ErrConflict`). Approve and Cancel
+  behave as before.
+  - **Typed `aggregateExpr`:**
+    - The type is unexported and only the two constants have it. The `"SELECT
+  "+string(agg)+...` concat uses fixed fragments only, with args passed as `$n`.
+    - `Fragment{` is not built anywhere new. The only literal is in a test.
+  - **`channels` unexported, `Counts.Set`, `ErrUnknownChannel`:** `Set` ignores
+  unknown channels. `provider/client.go` wraps `ErrUnknownChannel` into a
+  permanent failure and creates no SQL.
+  - **Seed via `platform.WithTx`:**
+    - The lock, count check and `CopyFrom` run in the same transaction. The
+  commit and rollback semantics are unchanged.
+    - The `ds.Users == nil` check correctly skips the "done" log when the DB was
+  already seeded.
+  - **httpapi helpers:**
+    - `badBody`, `briefLimitMessage` and `startEventStream` only change the
+  message text and the headers.
+    - There is no `WriteTimeout` change. The SSE routes keep the flush and
+  `X-Accel-Buffering`.
+    - Auth is untouched.
+  - **llm:**
+    - `baseURL` and `defaultBaseURL` are kept.
+    - No `thinking`, no `tool_choice`, and only `output_config.effort` and
+  `output_config.format` are sent.
+    - The `"high"` effort entry was removed. It is unused: callers pass only
+  `"medium"` and `"low"`, and no test uses `"high"`.
+    - The `mock_content.go` change is a refactor that calls `mockTrigger` once.
+    - The SDK import stays in `internal/llm`.
+  - **Frontend:**
+    - `isStaleError` and `STALE_CODES` are shared by ContentScreen and
+  ApproveScreen.
+    - The stream `error` and `conflict` events now go through `fail()`.
+    - The Refresh button is shown by the `stale` flag, not by a regex on the
+  message text. `stale` is reset at `load`, `generate` and `save`.
+    - There is no `v-html`.
+    - The new specs cover the stale case and the non-stale case.
+  - **Secrets and off-limits:** No secrets, no `.env`, no `ai-sessions/` change
+  and no `docs/case.md` change. The `store` package has no hand edits. I did not
+  review the untracked `ai-sessions/` and `docs/requirements-audit.md`, as you
+  asked.
+
+  NOTE (no action needed): the unexported `channels` slice is still a mutable
+  package variable, but only package code can reach it.
+
+  BLOCK: 0, WARN: 0
+
+⏺ The reviewer found no BLOCK and no WARN. I commit the tracked changes only.
+  The two untracked audit files stay out.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Agent "Security review of final diff before commit" finished · 22s
+
+⏺ Commit b84c26e is made: "fix: give the write after a send its own timeout". It
+  has 26 files and no attribution lines. I did not push.
+
+  The three fixes you asked for:
+  - channels: it is unexported now.
+  - Stale codes: one isStaleError list in frontend/src/lib/messages.ts.
+    ContentScreen and ApproveScreen both use it. The shared list has 3 codes:
+    version_conflict, not_approvable and not_editable.
+  - Stream error: the stream error event in ContentScreen goes through fail()
+    now. I added specs for isStaleError and for a stale code in a stream error
+    event.
+
+  Checks before the commit:
+  - make test: passes (61 frontend tests).
+  - make lint: 0 issues.
+  - security-reviewer on the final diff: BLOCK 0, WARN 0. Its one note is that
+    channels is still a mutable package variable. Only package code can reach
+    it, so I left it.
+
+  The commit does not include the three untracked files:
+  ai-sessions/10a-requirements-audit.txt, ai-sessions/10b-audit-gaps.txt and
+  docs/requirements-audit.md.
+
+  make test-race was not rerun after the last two small edits. They were the
+  channels rename and the frontend changes. The earlier race run passed on the
+  same worker code.
+
+✻ Crunched for 3m 37s · done 9:16 PM
+
+❯ btw i decided to commit requirements.md file because session 10a refers that  
+  i want to commit it do you need to change file header?                        
+
+⏺ I read the header of the file and what session 10a says about it.
+
+  Listed 1 directory, ran 1 shell command (ctrl+o to expand)
+
+⏺ Yes. Make one small change to the header. The file is
+  docs/requirements-audit.md.
+
+  Problem: the header says Commit: c689252 (main, clean tree). That is accurate
+  for the time of the audit. But c689252 is "feat: add live dashboard screen",
+  and 3 commits came after it. A reader of main will think the open items are
+  still open. By commit subject, these commits close some of them:
+  - 7ca7748 added the /health alias and the mock LLM failure triggers.
+  - b3a9759 added the concurrent approve and edit tests.
+  - b84c26e is my fix.
+
+  Lines that are now stale:
+  - Line 14: "56 tests". It is 61 now.
+  - Lines 40, 71, 92, 142: /health missing.
+  - Line 130: the mock trigger gap.
+  - Lines 41, 149: no parallel double-approve test.
+
+  Suggested header (keep the hash):
+
+  - Date: 2026-11-29. Audited commit: `c689252` (main, clean tree).
+  - Snapshot: this report is valid for `c689252` only. Later commits changed the
+  status of some items:
+    `7ca7748` (/health alias, mock triggers), `b3a9759` (parallel approve and 
+  edit tests),
+    `b84c26e` (write timeout after send). Check the code, not this table, for 
+  the current state.
+
+  Do not rewrite the tables. The audit is a dated record, and the note makes
+  that clear. Also verify the "closed" claims before you commit. I read only the
+  commit subjects, not the tests.
+
+  Two more points:
+  - You said requirements.md. The file is requirements-audit.md.
+  - Session ai-sessions/10b-audit-gaps.txt is untracked too. Commit it with 10a
+    if the audit refers to it. Do not edit the ai-sessions/ files, because they
+    are raw exports.
+
+  I did not change any file. Do you want me to apply the header edit?
+
+✻ Baked for 23s · done 9:20 PM
+
+❯ okay here is your task could you write summary of 10a-requirements-audit.txt  
+  to ai-sessions/README.md with the format of other summaries. make the writing 
+  language same as other i will review it after you write                       
+
+  Ran 4 shell commands (ctrl+o to expand)
+
+⏺ The README is in English, written in first person, with bold labels and short
+  bullets. I match that and append the 10a section at the end.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ I appended the 10a summary to ai-sessions/README.md (47 lines). I edited only
+  the README, not the raw exports. I did not commit it.
+
+  Format and language:
+  - It is English, first person, with bold labels and short bullets, like
+    sections 01 to 09.
+  - Heading: ## 10a-requirements-audit.txt.
+  - Opening paragraph (what I asked and the evidence rule), then "How it went",
+    "What Claude caught" and "What needed care".
+
+  Please check these points when you review:
+  - No "My decisions" block. Session 10a has only one prompt from you. I did not
+    invent decisions. The gaps and fixes belong to session 10b, which I did not
+    read or summarize.
+  - The two files that changed mid-audit. The summary only says that
+    Dockerfile.migrate and Dockerfile.merged-test changed and that Claude did
+    not make the changes. Section 09 describes two sessions in the same folder.
+    I did not name that as the cause, because the transcript does not prove it.
+    Add it if you know.
+  - Local home path. The summary says the pattern check found it in 194 lines of
+    ai-sessions/. Commit 2de89de redacted local paths after the audit, so the
+    count may be out of date. I did not check.
+  - Numbers. All numbers come from the 10a transcript: 40 tested, 4 partial, 2
+    with no test; 935 of 935 sent; 98/s and 97/s peaks; 3 PASS and 6 PARTIAL.
+  - Diff shows 1 deletion. The old last line had no trailing newline. I added
+    one.
+  - Existing heading mismatch. The README heading for session 02 reads
+    02-structure-and-claude-md.txt. The file is 02-claude-md-and-structure.txt.
+    I did not change it.
+
+✻ Cooked for 37s · done 9:21 PM
+
+❯ could you do same task for 10b-audit-gaps.txt?                                
+
+  Ran 6 shell commands (ctrl+o to expand)
+
+⏺ I added the 10b summary to ai-sessions/README.md (about 44 lines, after the
+  10a section). I did not commit it.
+
+  I finished the check of the join between the two sections. I also saw that the
+  10a section is shorter than what I wrote. The "What Claude caught" and "What
+  needed care" paragraphs are gone, and I did not remove them. I think you cut
+  them during your review, so I left your edit as it is. The only change I made
+  there was removing two extra blank lines before the 10b heading.
+
+  The 10b section:
+  - It uses the same format as the other sections: an opening paragraph, then
+    "How it went", "My decisions" and "What Claude caught".
+  - It also has a short "Not verified" paragraph at the end.
+  - "My decisions" lists what you chose in the session: you accepted the _test
+    database-name guard, kept the D-09 bullet, and told Claude not to touch the
+    10a .txt because you will commit it yourself. You approved the three commits
+    and then had the audit doc dropped from history.
+  - The summary says Claude wrote the mock code before the tests, although the
+    plan said tests first. Claude said so itself in its report.
+
+  Please check:
+  - Commit hashes. I did not write any. The session's first hashes (15ea920,
+    ba2e409, 238dcd5) changed after the rebase. The summary says only that the
+    two other commits "got new hashes".
+  - "approve won 9 rounds and edit won 1". This comes from Claude's own report
+    of one run. It is not a stable fact. Remove it if you prefer.
+  - Audit file name. The summary uses docs/requirements-audit.md. That file is
+    now untracked, and you said you want to commit it. This is the same file as
+    in our last exchange.
+
+✻ Cogitated for 43s · done 9:25 PM
+
+❯ its too long, it needs to be summary. Make it same as others lenght and       
+  detail                                                                        
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ I cut the 10b section from about 44 lines to 29. It now has the same size and
+  detail as the 07, 08 and 09 sections. I did not commit it.
+
+  What it has now:
+  - One opening paragraph: the three gaps, plan mode, README left for the next
+    step.
+  - A "My decisions" block with 5 bullets: the six markers, the concurrency
+    tests, the _test database-name guard, keeping D-09, and the audit doc
+    dropped from history.
+  - One short closing paragraph about what Claude said: it wrote the mock code
+    before the tests, it answered no when asked whether it had processed all of
+    the audit, and it listed what stays open. It did not run the stack, so the
+    new states are not checked in the browser.
+
+  What I removed:
+  - The detail on the plan and the test design.
+  - The lint note about the int32 conversions.
+  - The "9 rounds and 1 round" run result.
+  - The note about the file name you gave Claude.
+
+  I did not touch the 10a section (36 lines).
+
+  Does the length fit now? The 10b section is 29 lines against 36 for 10a.
+
+✻ Worked for 14s · done 9:28 PM
+
+❯ you are done thank you for your efforts                                       
+
+⏺ You're welcome. Here is where things stand.
+
+  Committed:
+  - b84c26e: the write-timeout fix and the cleanups. It is not pushed.
+
+  Uncommitted:
+  - ai-sessions/README.md, with the 10a and 10b summaries.
+  - Three files that were untracked before this session:
+    docs/requirements-audit.md, ai-sessions/10a-requirements-audit.txt and
+    ai-sessions/10b-audit-gaps.txt.
+
+  Open from your side:
+  - Add the snapshot note to the docs/requirements-audit.md header before you
+    commit it. Its hash c689252 is older than 3 later commits.
+  - Run make test-race once more on a clean tree after you commit.
+
+✻ Crunched for 2s · done 9:28 PM
