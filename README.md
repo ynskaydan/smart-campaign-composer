@@ -2,27 +2,80 @@
 
 A marketer writes a campaign brief. Claude suggests the audience and the SMS and email text. A human approves. The system sends the messages to a mock provider and shows delivery live.
 
-Status: skeleton. The services start, but they do not have features yet.
-
 ## Requirements
 
 - Docker with Docker Compose v2.24 or later.
 - Make.
 
-## Quick start
+## Architecture
+
+### Components
+
+| Component | Role |
+|---|---|
+| `db` | PostgreSQL. Holds users, consents, campaigns and delivery rows. Delivery rows are also the queue (D-02). |
+| `migrate`, `seed` | One-shot jobs. Goose migrations, then seed data. |
+| `api` | HTTP API, SSE stream, LLM calls (segment rule, content stream), approval. |
+| `worker` | One dispatcher per channel (SMS, email). Claims rows, sends, retries, reaps expired leases. |
+| `mockprovider` | Mock SMS and email provider with seeded faults. Own database. No shared tables (D-07). |
+| `frontend` | Vue 3 + Vite + TypeScript + Pinia. |
+
+Go packages (D-11): `segment` and `content` are pure. They define their own interfaces. `llm` is the only package that imports the Anthropic SDK. `delivery` does not import `llm`. `httpapi` holds all handlers. See `CLAUDE.md` for the folder map.
+
+### Data flow
+
+1. The marketer writes a brief. The LLM returns a rule as JSON. The validator checks it. The compiler turns it into a SQL fragment with placeholders. LLM output never becomes SQL (D-03).
+2. The preview shows audience counts per channel. The backend adds the consent filter (D-03).
+3. The LLM streams SMS and email text. The backend checks facts and length. A failed check gets up to 2 repair attempts, then `needs_review` (D-04, D-05).
+4. The marketer edits and approves. One transaction creates all delivery rows. A count mismatch gives `409` and a rollback (D-06).
+5. The worker claims rows with a lease. It sends to the provider with a fixed idempotency key. The limiter allows 95 requests/s per channel (D-07, D-08).
+6. The worker writes the outcome with a fenced update (`lease_version`). Consent is checked again at send time (D-02, D-06).
+7. The dashboard reads counts from `GROUP BY status` and receives live updates by SSE (D-02).
+
+## Setup
 
 ```sh
-docker compose up --build
+docker compose up
 ```
 
-- API: http://localhost:8080/healthz and `/readyz`. `/health` is an alias of `/healthz`. The port is bound to localhost only. Routes under `/api/` need `Authorization: Bearer dev-token` (set `APP_TOKEN` to change it, D-12).
+- First run: about 3 min on a clean Docker cache (image pull and build). Measured on Apple Silicon (arm64) with Docker Desktop. A slower machine or network can take up to 10 min. Later runs start in a few seconds.
+- The stack is ready when http://localhost:8080/readyz returns `"status":"ok"`. `migrate` and `seed` exit after they finish. This is normal. Then open http://localhost:5173.
+- If the first run is much slower, the cause is usually the image pull. Run `docker compose pull --ignore-buildable` first. Then run `docker compose up`.
+- No `.env` is necessary. Without an API key the app uses the mock LLM. The UI shows a MOCK LLM banner. `/readyz` returns `"mock_llm": true`.
 - Frontend: http://localhost:5173
+- API: http://localhost:8080. `/healthz` and `/readyz` are open. `/health` is an alias of `/healthz`. The port is bound to localhost only.
+- Routes under `/api/` need `Authorization: Bearer dev-token`. Set `APP_TOKEN` to change it (D-12).
 
-No `.env` is necessary. Without an API key, the app will use a mock LLM. When the LLM features exist, copy `.env.example` to `.env` and set `ANTHROPIC_API_KEY` to use the real Claude API.
+### Use the real Claude API
+
+1. Copy `.env.example` to `.env`.
+2. Set `ANTHROPIC_API_KEY`.
+3. Set `ANTHROPIC_MODEL` to `claude-sonnet-5-5` or `claude-opus-5-5`. Another value stops the app at startup (D-01).
+4. Change `APP_TOKEN`. The api logs a warning when a real key and `dev-token` are both set (D-12).
+5. Run `docker compose up` again.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `make up` | `docker compose up --build` |
+| `make down` | Stop the stack |
+| `make test` | Go and frontend tests, in Docker. Mock LLM. No API key |
+| `make test-race` | `go test -race` on `internal/delivery`, `internal/httpapi` and `tests/integration`. Not part of `make test`. Not in CI. Run it before a commit that changes the worker |
+| `make test-api` | Real Claude API tests. Needs `ANTHROPIC_API_KEY` in your shell. Spends tokens |
+| `make measure` | Throughput of one channel against the mock provider (pool 32 and 128). It only logs |
+| `make lint` | golangci-lint (Go), vue-tsc and vite build (frontend), in Docker. CI runs it |
+| `make generate` | `sqlc generate` in Docker |
+| `make migrate` | App database migrations (goose) |
+| `make vuln` | Go vulnerability check (govulncheck) |
+| `make secrets` | Secret scan of the git history (gitleaks) |
+| `make audit` | npm audit, fails on high or critical |
+
+CI (`.github/workflows/test.yml`) runs `make lint`, `make test`, `make vuln`, `make secrets` and `make audit`.
 
 ## Mock LLM triggers
 
-Without an API key the app uses the mock LLM. The UI shows a MOCK LLM banner. To see the error states, put a fixed marker anywhere in the brief. The markers work only with the mock (D-09). The real Claude API ignores them.
+Put a fixed marker anywhere in the brief. The markers work only with the mock LLM (D-09). The real Claude API ignores them.
 
 | Marker | Step | Result |
 |---|---|---|
@@ -54,9 +107,11 @@ The compose service `mockprovider` plays the SMS and email provider (D-07). It h
 - Seeded faults (D-09): `503`, `429` with `Retry-After`, delays, and lost responses (the message is stored, the answer is dropped). The same seed gives the same faults.
 - Env (compose defaults in brackets): `MOCK_SEED` (1), `MOCK_RATE_5XX` (0.05), `MOCK_RATE_429` (0.002), `MOCK_RATE_LOST` (0.01), `MOCK_DELAY_MIN` (50ms), `MOCK_DELAY_MAX` (300ms), `MOCK_RETRY_AFTER` (1s). Set them in your shell before `docker compose up`.
 - Proof of no double send: `docker compose exec mockprovider wget -qO- localhost:8081/v1/stats`. `unique_keys` must equal the number of `sent` rows. `replays` counts retries that the key stopped.
-- Live dashboard data: `GET /api/campaigns/{id}/stream` (server-sent events, bearer token). The dashboard screen shows it. The frontend reads it with `fetch` and reconnects by hand.
+- Live dashboard data: `GET /api/campaigns/{id}/stream` (server-sent events, bearer token). The frontend reads it with `fetch` and reconnects by hand.
 
-## Throughput
+## Measured performance
+
+### Delivery throughput
 
 Measured with `make measure` on 2026-11-29. Mock provider with a fixed 1 s delay and no faults. One channel (SMS). Docker on the owner's machine. The numbers depend on the machine.
 
@@ -69,34 +124,70 @@ Measured with `make measure` on 2026-11-29. Mock provider with a fixed 1 s delay
 - With a 1 s provider latency, pool 32 gives about 32 sends/s per channel. Set `WORKER_POOL_SIZE` to about 100 or more to reach the limit.
 - The measurement logs numbers. It has no speed assertion.
 
-## Commands
+### LLM latency
 
-| Command | What it does |
-|---|---|
-| `make test` | Go and frontend tests, in Docker |
-| `make lint` | golangci-lint (Go), vue-tsc and vite build (frontend), in Docker |
-| `make measure` | Throughput of one channel against the mock provider (pool 32 and 128). It only logs |
-| `make test-api` | Real Claude API tests. Needs `ANTHROPIC_API_KEY` in your shell. Spends tokens |
-| `make vuln` | Go vulnerability check (govulncheck) |
-| `make secrets` | Secret scan of the git history (gitleaks) |
-| `make audit` | npm audit, fails on high or critical |
-| `make migrate` | App database migrations (goose) |
-| `make down` | Stop the stack |
+Measured with `make test-api` on 2026-11-29. Real Claude API. One run, one sample per cell. Thinking is on (adaptive) on both models (D-05). The numbers depend on network and API load.
+
+| Step | Sonnet 5.5 | Opus 5.5 |
+|---|---|---|
+| Segment rule (brief to rule) | 2.6 s | 3.6 s (2 API calls) |
+| Segment, brief outside the predicates (`unsupported`) | 1.7 s | 1.0 s |
+| Content: first text delta | 1.3 s | 4.4 s |
+| Content: full stream (SMS, subject, body) | 3.4 s | 7.2 s |
+
+- The user sees the first content text after the first delta. Sonnet 5.5 is faster for the segment rule and for the content stream. In this run Opus 5.5 was faster for the `unsupported` case.
+- Both models ended with `end_turn` and returned `discount_percent=30` for the case brief.
+- In this run Opus 5.5 needed one repair attempt for the segment rule (2 API calls). The repair loop recovered (D-03). The cause is not investigated.
+
+## Scale path (D-10)
+
+The design is correct at seed scale (a few thousand users). These parts change for millions of messages a day:
+
+1. **Queue.** Today the delivery rows are the queue. Workers claim them with `FOR UPDATE SKIP LOCKED` (Q1, D-02). Next: Q2 (Redis Streams or asynq, PostgreSQL keeps the state). Then Q3 (a dedicated broker: RabbitMQ, NATS JetStream or Kafka).
+2. **Limiter.** Today one dispatcher per channel holds the 95/s token bucket in memory (advisory lock). Next: a Redis or broker-side limiter that several workers share.
+3. **Fan-out.** Today one transaction creates all rows. Next: batched fan-out in chunks.
+4. **Preview and approval.** Data changes between preview and approval. An exact count match gives frequent `409` responses at scale. Next: a tolerance (D-06).
+
+## Skipped scope
+
+Bonus items not built (`docs/case.md`):
+
+- Scheduled send.
+- A/B variants.
+- Content in the user's language.
+
+Built: the CI pipeline (`.github/workflows/test.yml`).
+
+Out of scope (D-12 and "Out of scope" in `DECISIONS.md`). Each one is outside the case and adds complexity without a requirement:
+
+- Multi-tenancy. Auth is one user with one token (D-12).
+- Cost limit per token.
+- İYS (Turkish consent registry) integration.
+- Quiet hours.
+- Delivery receipts (DLR).
+- Circuit breaker and adaptive throttling. A 429 pauses the channel (D-08).
+- Pause and resume. Only cancel (D-06).
+- Cross-campaign dedupe and fairness between campaigns.
+- Grapheme counting. The length check counts runes (D-04).
+
+## Known limitations
+
+- `npm audit` reports 5 moderate findings in dev/test dependencies only (`@vue/test-utils` → js-beautify → editorconfig → glob GHSA-3g3m-2fjr-6pw4, minimatch GHSA-g3hv-75wg-m249). They are accepted: they are not in the app build, and the npm fix is a downgrade. `make audit` fails only on high or critical.
+- `make vuln` reports `GO-2026-6975` (memory allocation amplification in W3C baggage parsing) in `go.opentelemetry.io/otel@v1.33.0`. The module comes through the Anthropic SDK, which is pinned at v2.9.0 (D-01). The code does not call the vulnerable function. `make vuln` exits 0. Fixed in v1.47.0. No bump, because the SDK pin changes only with the owner (see the Verification log in `DECISIONS.md`).
+- Seed phone numbers use real Turkish mobile prefixes (530–559). Turkey has no reserved fictional range, so a seed number can belong to a real person. This is accepted: no message leaves the system. Only the mock provider receives messages. Seed emails use `@example.com`.
+- The frontend runs on the Vite dev server, not on a static build (D-09). It is not for production. A static build needs an nginx config for SSE.
+- Percentage and URL detection in content is heuristic. A human edit gets warnings, not blocks, for these checks (D-05).
+- Content checks only percentages as facts. Amounts in TL, deadlines, product names and urgency claims are not checked (D-05). Example: in `make test-api` (2026-11-28) the brief asked for a %30 cart reminder. Sonnet 5.5 wrote "Fırsat sınırlı, kaçırma." Opus 5.5 wrote "Fırsat sınırlı, kaçırma!" and "Fırsat sınırlı süreli". The brief has no time limit. Both outputs passed the validator. The marketer must check such claims before approval.
+- The `Müşterimiz` name fallback forces UCS-2 encoding, so an SMS with this fallback can use more segments (D-04).
+- A segment with a window other than 30 days (for example 60) can give a rare false `409` at approval (D-06).
+- A user with a longer `first_name` who joins the audience during approval is not checked. No api or worker code writes users or consents, so only the seed can cause this (D-06).
+- Nothing limits how often the reaper can release one row. A row whose result write always fails loops. The idempotency key stops a duplicate delivery (D-02).
+- A cancel does not stop messages already in flight (D-06).
+- Email dedupe lowercases ASCII only (`COLLATE "C"`, D-07). Emails that differ only in non-ASCII case, for example `Ç@x.com` and `ç@x.com`, are not duplicates. The seed uses ASCII emails.
+- `make test-race` is manual. CI does not run it.
 
 ## Docs
 
 - `docs/case.md`: case brief (Turkish).
-- `DECISIONS.md`: design decisions D-01 … D-12.
+- `DECISIONS.md`: design decisions D-01 … D-12, out of scope, verification log.
 - `CLAUDE.md`: rules for AI-assisted work in this repo.
-
-## Known limitations
-
-- `npm audit` reports 5 moderate findings in dev/test dependencies only (`@vue/test-utils` → js-beautify → editorconfig → glob GHSA-3g3m-2fjr-6pw4, minimatch GHSA-g3hv-75wg-m249).
-  They are accepted: they are not in the app build, and the npm fix is a downgrade. `make audit` fails only on high or critical.
-- Seed phone numbers use real Turkish mobile prefixes (530–559). Turkey has no reserved fictional range, so a seed number can belong to a real person. This is accepted: no message leaves the system. Only the mock provider receives messages. Seed emails use `@example.com`.
-- The frontend runs on the Vite dev server, not on a static build (D-09). It is not for production. A static build needs an nginx config for SSE.
-- Percentage and URL detection in content is heuristic. A human edit gets warnings, not blocks, for these checks (D-05).
-- Content checks only percentages as facts. Amounts in TL, deadlines, product names and urgency claims are not checked (D-05).
-  Example: in `make test-api` (2026-11-28) the brief asked for a %30 cart reminder. Sonnet 5.5 wrote "Fırsat sınırlı, kaçırma." Opus 5.5 wrote "Fırsat sınırlı, kaçırma!" and "Fırsat sınırlı süreli". The brief has no time limit. Both outputs passed the validator. The marketer must check such claims before approval.
-- A segment with a window other than 30 days (for example 60) can give a rare false `409` at approval (D-06).
-- Email dedupe lowercases ASCII only (`COLLATE "C"`, D-07). Emails that differ only in non-ASCII case, for example `Ç@x.com` and `ç@x.com`, are not duplicates. The seed uses ASCII emails, so it does not hit this case.

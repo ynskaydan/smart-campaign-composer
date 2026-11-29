@@ -111,7 +111,7 @@ Claim model inside Q1:
 - One version rule for every ownership change keeps fencing in one mechanism. An extra `status = 'in_flight'` condition would split it into two.
 
 ### Consequences
-- **Known limitation.** Nothing limits how often the reaper can release one row. A row whose result write fails every time (a permanent database error, for example a provider `message_id` with a NUL character, which PostgreSQL `text` rejects) loops: claim, send, failed write, lease expires, reap. The idempotency key stops a duplicate delivery. The retry budget does not cover this loop, because the reaper does not change `attempts` or `deadline_at`. A cap on reaps per row is a later option. The review found this (NUL in `message_id`). The owner chose not to strip the character.
+- **Known limitation.** Nothing limits how often the reaper can release one row. A row whose result write fails every time (a permanent database error, for example a provider `message_id` with a NUL character, which PostgreSQL `text` rejects) loops: claim, send, failed write, lease expires, reap. The idempotency key stops a duplicate delivery. The retry budget does not cover this loop, because the reaper does not change `attempts` or `deadline_at`. A cap on reaps per row is out of scope. README lists this limitation. The review found this (NUL in `message_id`). The owner chose not to strip the character.
 - The reaper is a required component. Without it, a worker crash leaves rows in `in_flight` forever.
 - Polling adds database load. This is acceptable at seed scale (D-10).
 - A worker crash after the provider call and before the status write causes a retry. D-07 makes that retry safe.
@@ -323,7 +323,7 @@ The LLM can change facts (discount value), invent URLs, or use unknown variables
 - The fact check depends on regex patterns for Turkish number formats. These need table-driven tests.
 - Strict schemas cannot enforce the 160 or 80 character limits (`maxLength` is not supported). The backend validator is the only length check.
 - Verified: structured outputs "stream like normal responses" (docs, "Feature compatibility"). The docs do not say directly that the JSON arrives as `text_delta`. This follows from the output being a normal text block. `TestAPIContentStreamsTextDelta` confirmed it on Sonnet 5.5 and Opus 5.5 (2026-11-28, see Verification log).
-- Thinking stays on (adaptive) on both models. Effort controls its depth. The measured latency per model goes into README.
+- Thinking stays on (adaptive) on both models. Effort controls its depth. The measured latency per model is in README ("LLM latency").
 - With thinking on, the stream can contain `thinking` blocks before the text block. The partial parser reads only the text block.
 - `refusal` or `max_tokens` can produce output that does not match the schema. The backend checks `stop_reason` first, with the same rules as D-03.
 - **`content_source` trade-off.** `content_source` is per campaign, not per field. `PUT …/content` sends all fields. A save makes the marketer the owner of all fields. Then the fact and URL blocks become warnings. Variables, length, discount range and empty fields still block in human mode. Warnings stay visible. The approval screen lists all warnings (done).
@@ -400,7 +400,7 @@ Data and consent can change between approval and send.
 ### Consequences
 - One transaction for all rows is acceptable at seed scale. At millions it needs batching (D-10).
 - A cancel does not stop messages already in flight.
-- **Known limitation.** The name-length check and the row creation are separate statements in one `READ COMMITTED` transaction. A user with a longer `first_name` who joins the audience between them is not checked. Reason: no api or worker code writes `users` or `consents`. The seed is the only writer. Upgrade path: if a later step adds user or consent edits, check the longest `first_name` on the inserted `deliveries` rows after `CreateRows`. Do not use `REPEATABLE READ`: a lock wait can end with a `40001` error, and the risk does not justify that path.
+- **Known limitation.** The name-length check and the row creation are separate statements in one `READ COMMITTED` transaction. A user with a longer `first_name` who joins the audience between them is not checked. Reason: no api or worker code writes `users` or `consents`. The seed is the only writer. README lists this limitation. Upgrade path: if a new feature adds user or consent edits, check the longest `first_name` on the inserted `deliveries` rows after `CreateRows`. Do not use `REPEATABLE READ`: a lock wait can end with a `40001` error, and the risk does not justify that path.
 - At scale, data changes between preview and approval. An exact match then causes frequent `409` responses. A tolerance is needed at scale (D-10).
 
 ### AI contribution
@@ -762,7 +762,7 @@ The case brief has no authentication requirement. The out-of-scope list sets "on
 
 ---
 
-## Out of scope (listed in README as limitations)
+## Out of scope (listed in README, "Skipped scope")
 
 Multi-tenancy, İYS, quiet hours, delivery receipts (DLR), circuit breaker, adaptive throttling, pause/resume, cross-campaign dedupe, fairness between campaigns, grapheme counting.
 
@@ -809,3 +809,4 @@ Auth: one user with a simple token (D-12). Cost limit per token.
 | Go `net/http` repeats a request that has an `Idempotency-Key` header. | **True, on a reused connection.** `isReplayable` returns true for such a request. `shouldRetryRequest` returns false for a fresh connection and goes on for a reused one. After a lost response the transport can send the request again before the worker sees an error. | Go 1.27.4 source, `net/http/request.go` and `transport.go` |
 | The mock provider with seed 1 and the compose defaults (5 % `503`, 1 % lost) sends a whole campaign. | **True.** 151 rows (77 SMS, 74 email) all `sent`. The mock holds 151 unique keys for the campaign. 7 rows needed a retry. One lost response ended as a replay. The SSE stream showed `draft`, then `approved` with 151 `sent`. | `docker compose up`, approve through the API, `GET /v1/stats`, 2026-11-29 |
 | The Vite dev proxy does not buffer a POST event stream. | **True.** Playwright through `localhost:5173` read partial field text of `POST /api/campaigns/{id}/content/generate` while the stream ran. It also read 11 different progress values in about 6 s from `GET /api/campaigns/{id}/stream` (935 rows). The owner kept the dev server (D-09). | Playwright run, 2026-11-29 |
+| LLM latency per model with adaptive thinking on. | **Measured, one run.** Content stream, first text delta and full stream: Sonnet 5.5 1.3 s and 3.4 s. Opus 5.5 4.4 s and 7.2 s. Segment rule: Sonnet 5.5 2.6 s. Opus 5.5 3.6 s (2 API calls). Both models ended with `end_turn`. | `make test-api`, owner run, 2026-11-29 |
