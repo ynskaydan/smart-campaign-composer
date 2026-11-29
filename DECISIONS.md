@@ -34,7 +34,7 @@ The worker, rate limiter and live dashboard need concurrency and streaming.
 - `ANTHROPIC_MODEL` is checked against an allowlist: `claude-sonnet-5-5`, `claude-opus-5-5`. Any other value fails at startup.
 - Frontend: Vue 3 + Vite + TypeScript + Pinia. Tests: Vitest.
 - npm dependencies are resolved with a 14-day cooldown (`npm install --before=<date>`). `package-lock.json` pins them.
-- Live updates: SSE. The frontend reads it with `fetch` and a stream reader, not `EventSource` (planned, frontend step).
+- Live updates: SSE. The frontend reads it with `fetch` and a stream reader, not `EventSource`. Done for the content stream. Planned for the dashboard stream.
 
 ### Why
 - The worker and rate limiter model fits goroutines.
@@ -55,7 +55,7 @@ The worker, rate limiter and live dashboard need concurrency and streaming.
 - **SDK version.** v2.9.0 was released on 2026-11-10. It is the newest v2 release that is at least 14 days old, the same cooldown as npm. Every v2 release from v2.0.0 to v2.15.0 and v1.84.0 have the types that we use. `OutputConfigParam` is identical in v2.9.0 and v2.15.0. The v2.10.0 to v2.15.0 changelogs list no Messages API change. Move to a newer release only with the owner.
 - **Client uses only what the app passes.** `anthropic.NewClient` reads `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_PROFILE` and `ANTHROPIC_BASE_URL` by default. A stray `ANTHROPIC_BASE_URL` would send the key to another host. `llm.NewAnthropic` passes `WithoutEnvironmentDefaults`, the key and a fixed base URL. A test sets the variables and checks that they have no effect.
 - v2.9.0 sends the API key as `Authorization: Bearer`, not `x-api-key`. The live API accepted it (see Verification log).
-- `EventSource` cannot send an `Authorization` header (D-12). It cannot send a POST body (the content generate route, D-05). The frontend reads SSE with `fetch`, reconnects by hand and gets a full snapshot (D-09). Planned, frontend step.
+- `EventSource` cannot send an `Authorization` header (D-12). It cannot send a POST body (the content generate route, D-05). The frontend reads SSE with `fetch`, reconnects by hand and gets a full snapshot (D-09). Done for the content stream. Planned for the dashboard stream.
 
 ### AI contribution
 - AI listed "Go or PHP" and the live transport (polling, SSE, WebSocket) as open questions. The owner selected the stack.
@@ -326,7 +326,7 @@ The LLM can change facts (discount value), invent URLs, or use unknown variables
 - Thinking stays on (adaptive) on both models. Effort controls its depth. The measured latency per model goes into README.
 - With thinking on, the stream can contain `thinking` blocks before the text block. The partial parser reads only the text block.
 - `refusal` or `max_tokens` can produce output that does not match the schema. The backend checks `stop_reason` first, with the same rules as D-03.
-- **`content_source` trade-off.** `content_source` is per campaign, not per field. `PUT …/content` sends all fields. A save makes the marketer the owner of all fields. Then the fact and URL blocks become warnings. Variables, length, discount range and empty fields still block in human mode. Warnings stay visible. The approval screen lists all warnings (planned, frontend step).
+- **`content_source` trade-off.** `content_source` is per campaign, not per field. `PUT …/content` sends all fields. A save makes the marketer the owner of all fields. Then the fact and URL blocks become warnings. Variables, length, discount range and empty fields still block in human mode. Warnings stay visible. The approval screen lists all warnings (done).
 
 **Thinking facts, verified in the live docs:**
 
@@ -560,7 +560,7 @@ The case requires `/metrics`, `/health` and a live delivery dashboard. Setup is 
 - Index on `deliveries (campaign_id, status)` for the dashboard `GROUP BY status`.
 - `/healthz` (liveness) and `/readyz` (database check, and a flag when the mock LLM is active).
 - SSE for the dashboard: no write timeout on the SSE route, heartbeat comments, a full snapshot on reconnect.
-- The frontend reads SSE with `fetch`, not `EventSource`. It reconnects by hand and gets a full snapshot (planned, frontend step).
+- The frontend reads SSE with `fetch`, not `EventSource`. It reconnects by hand and gets a full snapshot. Done for the content stream. Planned for the dashboard stream.
 - **Dashboard stream.** `GET /api/campaigns/{id}/stream` (bearer token, D-12). Event `stats` with a full snapshot: `campaign_id`, `campaign_status`, `counts` (all 7 delivery statuses, zero filled), `total`, `at`. The first event comes at once. Then one event per tick (1 s). A comment line `: ping` every 15 s keeps idle connections open. An unknown campaign gets `404` before the stream starts. The cap is 64 streams (`503` `too_many_streams`). A slow client gets the newest snapshot, not a queue. Each write has a 10 s deadline, because the route has no server write timeout. The route sends codes and counts only.
 - **Shutdown order.** `Broadcaster.Run` ends first. It closes every stream. Then `http.Server.Shutdown` runs, so it does not wait for open streams.
 - One aggregation per tick, sent to all SSE clients.
@@ -752,7 +752,7 @@ The case brief has no authentication requirement. The out-of-scope list sets "on
 ### Consequences
 - The token does not limit cost. A rate limit per token is out of scope. The 60 s timeout bounds the time of one request.
 - The frontend sends the token. A browser app cannot keep a shared secret. This is accepted for the case.
-- The SSE routes need the token too. `EventSource` cannot send it, so the frontend reads SSE with `fetch` (D-01). Planned, frontend step.
+- The SSE routes need the token too. `EventSource` cannot send it, so the frontend reads SSE with `fetch` (D-01). Done: the frontend sends the token on every request and asks for it in a dialog after a 401.
 
 ### AI contribution
 - AI proposed to add authentication later. The owner asked whether it should come now, and AI agreed because the generate route calls the paid API.
@@ -807,3 +807,4 @@ Auth: one user with a simple token (D-12). Cost limit per token.
 | Race detector on `internal/delivery` and `tests/integration`. | **Clean.** No `DATA RACE`. `make test-race` runs `go test -race` in a Debian golang image with `CGO_ENABLED=1` (the Alpine test image has no C compiler). | `make test-race`, 2026-11-28 |
 | Go `net/http` repeats a request that has an `Idempotency-Key` header. | **True, on a reused connection.** `isReplayable` returns true for such a request. `shouldRetryRequest` returns false for a fresh connection and goes on for a reused one. After a lost response the transport can send the request again before the worker sees an error. | Go 1.27.4 source, `net/http/request.go` and `transport.go` |
 | The mock provider with seed 1 and the compose defaults (5 % `503`, 1 % lost) sends a whole campaign. | **True.** 151 rows (77 SMS, 74 email) all `sent`. The mock holds 151 unique keys for the campaign. 7 rows needed a retry. One lost response ended as a replay. The SSE stream showed `draft`, then `approved` with 151 `sent`. | `docker compose up`, approve through the API, `GET /v1/stats`, 2026-11-29 |
+| The Vite dev proxy does not buffer a POST event stream. | **True for `POST /api/campaigns/{id}/content/generate`.** Playwright through `localhost:5173` read partial field text while the stream ran. The dashboard stream is not checked yet. | Playwright run, 2026-11-29 |

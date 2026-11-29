@@ -12,7 +12,7 @@ Read the related D-xx entry before you change a design. Do not change a decision
 - `make test-race` — `go test -race` on `internal/delivery`, `internal/httpapi` and `tests/integration`. Debian image, `CGO_ENABLED=1`. Not part of `make test`. Run it before a commit that changes the worker.
 - `make generate` — run `sqlc generate` (Docker).
 - `make migrate` — run app goose migrations through the `migrate` compose service.
-- `make lint` — `golangci-lint` (config `backend/.golangci.yml`) and `vue-tsc`. CI runs it. A `//nolint` needs a reason.
+- `make lint` — `golangci-lint` (config `backend/.golangci.yml`), `vue-tsc` and `vite build`. CI runs it. A `//nolint` needs a reason.
 
 ## Folder map (D-11)
 

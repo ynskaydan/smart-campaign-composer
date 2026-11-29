@@ -1,0 +1,81 @@
+// All user-facing text of API codes. The API sends codes. The frontend owns the text (D-03, D-05).
+import type { Issue, IssueField, Warning } from '@/api/types'
+import { ApiError } from '@/api/client'
+
+export const channelName = { sms: 'SMS', email: 'E-posta' } as const
+
+export function warningText(w: Warning): string {
+  const ch = w.channel ? channelName[w.channel] : ''
+  switch (w.code) {
+    case 'channel_empty':
+      return `${ch} kanalında alıcı yok. Bu kanal kampanyadan çıkarılır.`
+    case 'all_empty':
+      return 'Hiçbir kanalda alıcı yok. Kampanya onaylanamaz.'
+    case 'over_half':
+      return `${ch} kanalında alıcıların yarıdan fazlasına gönderilecek. Kuralı kontrol edin.`
+  }
+}
+
+export const fieldLabel: Record<IssueField, string> = {
+  sms_text: 'SMS metni',
+  email_subject: 'E-posta konusu',
+  email_body: 'E-posta gövdesi',
+  email: 'E-posta',
+  discount_percent: 'İndirim oranı',
+}
+
+// issueText describes one validation issue. discount is the current discount_percent.
+export function issueText(i: Issue, discount: number | null): string {
+  const d = discount ?? '?'
+  switch (i.code) {
+    case 'empty': return 'Alan boş.'
+    case 'too_long':
+      return `Metin çok uzun: ${i.length}/${i.limit} karakter. {{first_name}} en uzun isim uzunluğuyla sayılır.`
+    case 'unknown_variable': return 'Bilinmeyen değişken. Yalnızca {{first_name}} kullanılabilir.'
+    case 'variable_syntax': return 'Değişken yazımı hatalı. {{first_name}} biçiminde yazın.'
+    case 'url': return 'Metinde bağlantı, alan adı veya IP adresi var.'
+    case 'discount_missing':
+      return i.field === 'email'
+        ? `E-posta konusunda veya gövdesinde indirim oranı yok. %${d} biçiminde yazın.`
+        : `İndirim oranı metinde yok. %${d} biçiminde yazın.`
+    case 'other_percentage': return `Metinde indirim oranından (%${d}) farklı bir yüzde var.`
+    case 'percent_format': return `İndirimi %${d}, ${d}% veya yüzde ${d} biçiminde yazın.`
+    case 'discount_not_in_brief': return 'İndirim oranı brief içinde yazan bir yüzde olmalı.'
+    case 'invented_discount': return 'Brief içinde yüzde yok. İndirim oranı 0 olmalı ve metinde yüzde olmamalı.'
+    case 'discount_range': return 'İndirim oranı 0 ile 100 arasında bir tam sayı olmalı.'
+    case 'invalid_json': return 'Model çıktısı okunamadı.'
+    case 'invalid_output': return 'Model çıktısı geçersiz. Elle düzenleyin veya yeniden üretin.'
+    case 'sms_ucs2': return 'SMS UCS-2 kodlaması kullanıyor. Segment başına 70 karakter sığar.'
+    case 'sms_multi_segment': return 'SMS birden fazla segment tutuyor.'
+    default: return `Doğrulama sorunu (${i.code}).`
+  }
+}
+
+// errorText maps a failed request to text. The API message is not shown for codes that have text here.
+export function errorText(e: unknown): string {
+  if (!(e instanceof ApiError)) return 'Beklenmeyen bir hata oluştu.'
+  if (e.status === 401) return 'Yetkisiz istek. API anahtarını kontrol edin.'
+  switch (e.code) {
+    case 'network': return 'Sunucuya ulaşılamadı. Bağlantıyı kontrol edin.'
+    case 'llm_timeout': return 'Model zamanında yanıt vermedi. Tekrar deneyin.'
+    case 'llm_error': return 'Model şu an yanıt veremiyor. Tekrar deneyin.'
+    case 'version_conflict': return 'Kampanya başka bir yerde değişti. Sayfayı yenileyin.'
+    case 'not_editable': return 'Kampanya artık düzenlenemez.'
+    case 'not_approvable': return 'Yalnızca taslak kampanya onaylanabilir.'
+    case 'not_cancellable': return 'Kampanya zaten iptal edilmiş.'
+    case 'no_content': return 'Kampanyanın içeriği yok. Önce içerik üretin.'
+    case 'all_empty': return 'Hiçbir kanalda alıcı yok. Kampanya onaylanamaz.'
+    case 'invalid_discount': return 'İndirim oranı 0 ile 100 arasında olmalı.'
+    case 'not_found': return 'Kampanya bulunamadı.'
+    case 'too_many_streams': return 'Çok fazla canlı izleme açık. Biraz sonra tekrar deneyin.'
+    case 'invalid_rule': return 'Kural geçersiz.'
+    case 'bad_request':
+      return typeof e.body.message === 'string' ? e.body.message : 'İstek geçersiz.'
+    default: return `İstek başarısız oldu (${e.status}).`
+  }
+}
+
+export function ruleErrors(e: unknown): string[] {
+  if (!(e instanceof ApiError) || e.code !== 'invalid_rule' || !Array.isArray(e.body.errors)) return []
+  return (e.body.errors as { field: string; message: string }[]).map((x) => `${x.field}: ${x.message}`)
+}

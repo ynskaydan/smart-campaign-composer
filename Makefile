@@ -62,4 +62,4 @@ lint-go:
 	$(COMPOSE) --profile test run --rm --build --no-deps test-go go run $(GOLANGCI_LINT) run ./...
 
 lint-frontend:
-	$(COMPOSE) --profile test run --rm --build test-frontend npm run type-check
+	$(COMPOSE) --profile test run --rm --build test-frontend sh -c "npm run type-check && npm run build-only"

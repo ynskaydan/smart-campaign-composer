@@ -134,8 +134,15 @@ services:
     build:
       context: ./frontend
       target: dev
+    environment:
+      # The Vite dev server proxies /api and /readyz to the api service.
+      API_PROXY_TARGET: http://api:8080
+      # Literal local default (D-12). It is not read from APP_TOKEN: Vite puts VITE_* values in the browser bundle.
+      # A real token goes in through the token dialog.
+      VITE_APP_TOKEN: dev-token
     ports:
-      - "5173:5173"
+      # Localhost only, like the api (D-12).
+      - "127.0.0.1:5173:5173"
     depends_on:
       api:
         condition: service_healthy
