@@ -1,0 +1,20 @@
+# gitleaks config. `make secrets` reads it from the repo root.
+title = "smart-campaign-composer"
+
+[extend]
+useDefault = true
+
+# Known false positives. Every new ai-sessions export repeats these strings,
+# so a fingerprint list would break on each export. The rules match the line text.
+[[allowlists]]
+description = "Known false positives in code comments and session exports"
+regexTarget = "line"
+regexes = [
+  # Placeholder in "Run with: ANTHROPIC_API_KEY=... make test-api". The dots are literal.
+  '''ANTHROPIC_API_KEY=\.\.\.''',
+  # Public local default token (D-12).
+  '''Bearer dev-token''',
+  # go.sum line: module version, a space, then "h1:" and base64 text.
+  # Session exports wrap long lines, so the hash can be cut. Do not require its full length.
+  '''v[0-9]+\.[0-9]+\.[0-9]+\S* h1:[A-Za-z0-9+/=]+''',
+]
