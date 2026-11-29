@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	neturl "net/url"
 	"os"
 	"sort"
 	"strings"
@@ -168,13 +169,22 @@ type fixture struct {
 
 const truncateAll = `TRUNCATE deliveries, approvals, campaigns, events, consents, users RESTART IDENTITY CASCADE`
 
+// testURL returns the test database URL. Some tests run TRUNCATE on it, so the database name
+// must end in _test. A URL that points to the app database fails the test before any write.
 func testURL(t *testing.T) string {
 	t.Helper()
-	url := os.Getenv("TEST_DATABASE_URL")
-	if url == "" {
+	raw := os.Getenv("TEST_DATABASE_URL")
+	if raw == "" {
 		t.Fatal("TEST_DATABASE_URL is not set")
 	}
-	return url
+	u, err := neturl.Parse(raw)
+	if err != nil {
+		t.Fatalf("TEST_DATABASE_URL is not a valid URL: %v", err)
+	}
+	if name := strings.TrimPrefix(u.Path, "/"); !strings.HasSuffix(name, "_test") {
+		t.Fatalf("TEST_DATABASE_URL database %q does not end in _test. The tests run TRUNCATE", name)
+	}
+	return raw
 }
 
 // newFixture commits n Konya users, an approved campaign and the delivery rows (sms always, email if withEmail).
