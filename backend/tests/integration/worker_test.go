@@ -286,6 +286,7 @@ type workerOpts struct {
 	pool      int
 	rand      func() float64
 	dbTimeout time.Duration
+	reapLimit int // 0 = default
 }
 
 type runningWorker struct {
@@ -306,6 +307,7 @@ func startWorker(t *testing.T, fx *fixture, prov *fakeProv, rec delivery.Recorde
 		IdleWait:    20 * time.Millisecond,
 		LeaderRetry: 100 * time.Millisecond,
 		ReapEvery:   100 * time.Millisecond,
+		ReapLimit:   o.reapLimit,
 		Drain:       o.drain,
 		DBTimeout:   o.dbTimeout,
 		Rand:        o.rand,
@@ -706,5 +708,37 @@ func TestWorkerNoNewRequestAfter429UntilPauseEnds(t *testing.T) {
 	}
 	if got := rec.requestCount("sms", "sent"); got != 3 {
 		t.Fatalf("sent requests = %d, want 3", got)
+	}
+}
+
+// The reaper counts deliveries_total{result="failed"} once for a row it fails at the reap limit.
+// The stale worker's later result changes nothing and counts nothing (D-02, D-09).
+func TestWorkerReapLimitCountsFailedOnce(t *testing.T) {
+	fx := newFixture(t, 1, false)
+	key := fx.key(fx.users[0], "sms")
+	release := make(chan struct{})
+	prov := newFakeProv(t, func(int, provReq) response {
+		return response{Status: 200, Block: release} // the stale worker waits here
+	})
+	rec := newRecorder()
+	startWorker(t, fx, prov, rec, workerOpts{reapLimit: 1})
+	waitFor(t, 10*time.Second, "first request", func() bool { return prov.keyCount(key) == 1 })
+
+	id := fx.rowID(t, fx.users[0], "sms")
+	if _, err := fx.pool.Exec(context.Background(), `UPDATE deliveries SET lease_until = now() - interval '1 second' WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 10*time.Second, "row failed by the reaper", func() bool { return fx.stats(t)["failed"] == 1 })
+	waitFor(t, 5*time.Second, "failed counter", func() bool { return rec.count("sms", "failed") == 1 })
+
+	close(release) // the stale worker gets its answer now
+	time.Sleep(500 * time.Millisecond)
+
+	s := stateOf(t, fx.pool, id)
+	if s.Status != "failed" || s.LastError == nil || *s.LastError != "reap_limit" || s.LeaseVersion != 2 || s.Attempts != 0 {
+		t.Fatalf("state = %+v, want failed, reap_limit, lease_version 2 (claim, reap), attempts 0 (reaper and stale worker do not change it)", s)
+	}
+	if rec.count("sms", "failed") != 1 || rec.count("sms", "sent") != 0 {
+		t.Fatalf("counters: failed %d, sent %d, want 1 and 0", rec.count("sms", "failed"), rec.count("sms", "sent"))
 	}
 }

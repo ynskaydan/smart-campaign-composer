@@ -234,9 +234,9 @@ func TestReaperReleasesExpiredLeases(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	n, err := delivery.ReapExpired(ctx, tx)
-	if err != nil || n != 2 {
-		t.Fatalf("reaped %d rows, err %v, want 2", n, err)
+	r, err := delivery.ReapExpired(ctx, tx, 5)
+	if err != nil || r.Released != 2 || len(r.Failed) != 0 {
+		t.Fatalf("reaped %+v, err %v, want 2 released, none failed", r, err)
 	}
 	e := stateOf(t, tx, expired.ID)
 	if e.Status != "retry_scheduled" || e.LeaseVersion != 2 || e.HasLease || e.Deadline == nil || !e.Deadline.Equal(marker) || e.Attempts != 0 {
@@ -377,4 +377,134 @@ func TestRequeue(t *testing.T) {
 			t.Fatalf("status = %s", s.Status)
 		}
 	})
+}
+
+// expireLease makes the lease of a claimed row end.
+func expireLease(t *testing.T, tx pgx.Tx, id int64) {
+	t.Helper()
+	if _, err := tx.Exec(context.Background(), `UPDATE deliveries SET lease_until = now() - interval '1 second' WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func reapCountOf(t *testing.T, tx pgx.Tx, id int64) int {
+	t.Helper()
+	var n int
+	if err := tx.QueryRow(context.Background(), `SELECT reap_count FROM deliveries WHERE id = $1`, id).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// Below the limit the row goes back to the queue. reap_count grows. attempts and deadline_at stay (D-02).
+func TestReapBelowLimitRetries(t *testing.T) {
+	tx := beginTx(t)
+	ctx := context.Background()
+	l, _ := claimOne(t, tx)
+	expireLease(t, tx, l.ID)
+	r, err := delivery.ReapExpired(ctx, tx, 3)
+	if err != nil || r.Released != 1 || len(r.Failed) != 0 {
+		t.Fatalf("reaped %+v, err %v", r, err)
+	}
+	s := stateOf(t, tx, l.ID)
+	if s.Status != "retry_scheduled" || s.LeaseVersion != 2 || s.HasLease || s.LastError != nil || s.Attempts != 0 || s.Deadline != nil {
+		t.Fatalf("state = %+v", s)
+	}
+	if n := reapCountOf(t, tx, l.ID); n != 1 {
+		t.Fatalf("reap_count = %d, want 1", n)
+	}
+}
+
+// The reap that reaches the limit fails the row. The reaper reports it per channel for the counter.
+func TestReapAtLimitFailsRow(t *testing.T) {
+	tx := beginTx(t)
+	ctx := context.Background()
+	l, _ := claimOne(t, tx)
+	const limit = 2
+	// First reap: 1 < 2, retry. Claim again. Second reap: 2 >= 2, failed.
+	expireLease(t, tx, l.ID)
+	if r, err := delivery.ReapExpired(ctx, tx, limit); err != nil || r.Released != 1 || len(r.Failed) != 0 {
+		t.Fatalf("first reap %+v, err %v", r, err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE deliveries SET next_attempt_at = now() - interval '1 second' WHERE id = $1`, l.ID); err != nil {
+		t.Fatal(err)
+	}
+	c, err := delivery.Claim(ctx, tx, delivery.SMS)
+	if err != nil || c.ID != l.ID || c.LeaseVersion != 3 {
+		t.Fatalf("claim = %+v, err %v", c, err)
+	}
+	expireLease(t, tx, l.ID)
+	r, err := delivery.ReapExpired(ctx, tx, limit)
+	if err != nil || r.Released != 1 || r.Failed["sms"] != 1 || len(r.Failed) != 1 {
+		t.Fatalf("second reap %+v, err %v", r, err)
+	}
+	s := stateOf(t, tx, l.ID)
+	if s.Status != "failed" || s.LeaseVersion != 4 || s.HasLease || s.LastError == nil || *s.LastError != "reap_limit" || s.Attempts != 0 || s.Deadline != nil {
+		t.Fatalf("state = %+v", s)
+	}
+	if n := reapCountOf(t, tx, l.ID); n != 2 {
+		t.Fatalf("reap_count = %d, want 2", n)
+	}
+	// A failed row is not claimed again and not reaped again.
+	if _, err := delivery.Claim(ctx, tx, delivery.SMS); err != pgx.ErrNoRows {
+		t.Fatalf("claim of a failed row: err = %v, want no rows", err)
+	}
+	if r, err := delivery.ReapExpired(ctx, tx, limit); err != nil || r.Released != 0 {
+		t.Fatalf("third reap %+v, err %v", r, err)
+	}
+}
+
+// A cancelled campaign wins over the limit: the row is cancelled, not failed, and not counted as failed.
+func TestReapAtLimitCancelledCampaign(t *testing.T) {
+	tx := beginTx(t)
+	ctx := context.Background()
+	l, cid := claimOne(t, tx)
+	if _, err := tx.Exec(ctx, `UPDATE campaigns SET status = 'cancelled' WHERE id = $1`, cid); err != nil {
+		t.Fatal(err)
+	}
+	expireLease(t, tx, l.ID)
+	r, err := delivery.ReapExpired(ctx, tx, 1) // limit 1: the first reap reaches it
+	if err != nil || r.Released != 1 || len(r.Failed) != 0 {
+		t.Fatalf("reaped %+v, err %v", r, err)
+	}
+	s := stateOf(t, tx, l.ID)
+	if s.Status != "cancelled" || s.LeaseVersion != 2 || s.LastError != nil {
+		t.Fatalf("state = %+v", s)
+	}
+}
+
+// After the limit the stale worker cannot write. No status, no counter, no error text (D-02).
+func TestStaleWorkerAfterReapLimitChangesNothing(t *testing.T) {
+	tx := beginTx(t)
+	ctx := context.Background()
+	l, _ := claimOne(t, tx)
+	expireLease(t, tx, l.ID)
+	if r, err := delivery.ReapExpired(ctx, tx, 1); err != nil || r.Failed["sms"] != 1 {
+		t.Fatalf("reaped %+v, err %v", r, err)
+	}
+	before := stateOf(t, tx, l.ID)
+	ops := map[string]func() (bool, error){
+		"MarkSent":    func() (bool, error) { return delivery.MarkSent(ctx, tx, l, "late") },
+		"MarkRetry":   func() (bool, error) { return delivery.MarkRetry(ctx, tx, l, time.Now(), true, "late") },
+		"MarkFailed":  func() (bool, error) { return delivery.MarkFailed(ctx, tx, l, "late") },
+		"MarkSkipped": func() (bool, error) { return delivery.MarkSkipped(ctx, tx, l, "late") },
+	}
+	for name, op := range ops {
+		if changed, err := op(); err != nil || changed {
+			t.Fatalf("%s by the stale worker: changed = %v, err = %v", name, changed, err)
+		}
+	}
+	if after := stateOf(t, tx, l.ID); !reflect.DeepEqual(before, after) {
+		t.Fatalf("stale write changed the row:\nbefore %+v\nafter  %+v", before, after)
+	}
+	if n := reapCountOf(t, tx, l.ID); n != 1 {
+		t.Fatalf("reap_count = %d, want 1", n)
+	}
+}
+
+func TestReapRejectsBadLimit(t *testing.T) {
+	tx := beginTx(t)
+	if _, err := delivery.ReapExpired(context.Background(), tx, 0); err == nil {
+		t.Fatal("limit 0 must be an error")
+	}
 }

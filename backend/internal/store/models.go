@@ -68,6 +68,7 @@ type Delivery struct {
 	UpdatedAt         pgtype.Timestamptz
 	Variant           string
 	Lang              string
+	ReapCount         int32
 }
 
 type Event struct {

@@ -98,16 +98,27 @@ SET status = 'skipped',
 WHERE id = sqlc.arg(id) AND lease_version = sqlc.arg(lease_version);
 
 -- ReapExpired changes the owner, so it increments lease_version (D-02). It does not touch deadline_at or attempts.
--- A row of a cancelled campaign ends as cancelled.
--- name: ReapExpired :execrows
+-- A row of a cancelled campaign ends as cancelled. At reap_count + 1 >= reap_limit the row ends as failed
+-- with last_error 'reap_limit'. Else it is retry_scheduled. It returns channel and new status for the counter (D-09).
+-- name: ReapExpired :many
 UPDATE deliveries AS d
-SET status = CASE WHEN c.status = 'cancelled' THEN 'cancelled' ELSE 'retry_scheduled' END,
+SET status = CASE
+        WHEN c.status = 'cancelled' THEN 'cancelled'
+        WHEN d.reap_count + 1 >= sqlc.arg(reap_limit)::int THEN 'failed'
+        ELSE 'retry_scheduled'
+    END,
+    last_error = CASE
+        WHEN c.status <> 'cancelled' AND d.reap_count + 1 >= sqlc.arg(reap_limit)::int THEN 'reap_limit'
+        ELSE d.last_error
+    END,
+    reap_count = d.reap_count + 1,
     next_attempt_at = now(),
     lease_version = d.lease_version + 1,
     lease_until = NULL,
     updated_at = now()
 FROM campaigns c
-WHERE c.id = d.campaign_id AND d.status = 'in_flight' AND d.lease_until < now();
+WHERE c.id = d.campaign_id AND d.status = 'in_flight' AND d.lease_until < now()
+RETURNING d.channel, d.status;
 
 -- ReleaseLease is the graceful-shutdown release (D-09). It is an ownership change, so it increments lease_version.
 -- Only an in_flight row is released. A finished row stays finished.

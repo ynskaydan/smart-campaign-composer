@@ -65,11 +65,12 @@ func run() error {
 	}()
 
 	w := delivery.NewWorker(delivery.WorkerConfig{
-		DB:       pool,
-		Dial:     func(ctx context.Context) (*pgx.Conn, error) { return platform.ConnectLock(ctx, cfg.DatabaseURL) },
-		Sender:   &provider.Client{BaseURL: cfg.ProviderURL},
-		Recorder: m,
-		PoolSize: cfg.PoolSize,
+		DB:        pool,
+		Dial:      func(ctx context.Context) (*pgx.Conn, error) { return platform.ConnectLock(ctx, cfg.DatabaseURL) },
+		Sender:    &provider.Client{BaseURL: cfg.ProviderURL},
+		Recorder:  m,
+		PoolSize:  cfg.PoolSize,
+		ReapLimit: cfg.ReapLimit,
 	})
 	slog.Info("worker: started", "metrics", cfg.MetricsAddr)
 

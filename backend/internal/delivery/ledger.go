@@ -78,13 +78,30 @@ func Requeue(ctx context.Context, q store.DBTX, l Lease, next time.Time) (bool, 
 	return changed(n, err, "requeue")
 }
 
-// ReapExpired releases every in_flight row whose lease ended. It increments lease_version (D-02).
-func ReapExpired(ctx context.Context, q store.DBTX) (int64, error) {
-	n, err := store.New(q).ReapExpired(ctx)
-	if err != nil {
-		return 0, fmt.Errorf("delivery: reap: %w", err)
+// Reaped is the result of one reaper run.
+type Reaped struct {
+	Released int64            // rows released, whatever the new status
+	Failed   map[string]int64 // channel -> rows that the reaper set to failed (reap limit)
+}
+
+// ReapExpired releases every in_flight row whose lease ended. It increments lease_version and reap_count (D-02).
+// A row of a cancelled campaign ends as cancelled. At reap_count + 1 >= limit a row ends as failed.
+// limit must be at least 1.
+func ReapExpired(ctx context.Context, q store.DBTX, limit int) (Reaped, error) {
+	if limit < 1 {
+		return Reaped{}, fmt.Errorf("delivery: reap: limit %d is below 1", limit)
 	}
-	return n, nil
+	rows, err := store.New(q).ReapExpired(ctx, int32(limit)) //nolint:gosec // limit is checked above and capped by config.
+	if err != nil {
+		return Reaped{}, fmt.Errorf("delivery: reap: %w", err)
+	}
+	r := Reaped{Released: int64(len(rows)), Failed: map[string]int64{}}
+	for _, row := range rows {
+		if row.Status == "failed" {
+			r.Failed[row.Channel]++
+		}
+	}
+	return r, nil
 }
 
 func changed(n int64, err error, what string) (bool, error) {

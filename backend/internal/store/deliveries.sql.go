@@ -44,7 +44,7 @@ WHERE d.id = (
     FOR UPDATE OF x SKIP LOCKED
     LIMIT 1)
   AND holds_advisory_lock($2::oid, $3::oid)
-RETURNING d.id, d.campaign_id, d.user_id, d.channel, d.recipient, d.first_name, d.idempotency_key, d.status, d.lease_version, d.lease_until, d.next_attempt_at, d.deadline_at, d.attempts, d.last_error, d.provider_message_id, d.sent_at, d.created_at, d.updated_at, d.variant, d.lang
+RETURNING d.id, d.campaign_id, d.user_id, d.channel, d.recipient, d.first_name, d.idempotency_key, d.status, d.lease_version, d.lease_until, d.next_attempt_at, d.deadline_at, d.attempts, d.last_error, d.provider_message_id, d.sent_at, d.created_at, d.updated_at, d.variant, d.lang, d.reap_count
 `
 
 type ClaimOneParams struct {
@@ -81,6 +81,7 @@ func (q *Queries) ClaimOne(ctx context.Context, arg ClaimOneParams) (Delivery, e
 		&i.UpdatedAt,
 		&i.Variant,
 		&i.Lang,
+		&i.ReapCount,
 	)
 	return i, err
 }
@@ -355,25 +356,53 @@ func (q *Queries) MarkSkipped(ctx context.Context, arg MarkSkippedParams) (int64
 	return result.RowsAffected(), nil
 }
 
-const reapExpired = `-- name: ReapExpired :execrows
+const reapExpired = `-- name: ReapExpired :many
 UPDATE deliveries AS d
-SET status = CASE WHEN c.status = 'cancelled' THEN 'cancelled' ELSE 'retry_scheduled' END,
+SET status = CASE
+        WHEN c.status = 'cancelled' THEN 'cancelled'
+        WHEN d.reap_count + 1 >= $1::int THEN 'failed'
+        ELSE 'retry_scheduled'
+    END,
+    last_error = CASE
+        WHEN c.status <> 'cancelled' AND d.reap_count + 1 >= $1::int THEN 'reap_limit'
+        ELSE d.last_error
+    END,
+    reap_count = d.reap_count + 1,
     next_attempt_at = now(),
     lease_version = d.lease_version + 1,
     lease_until = NULL,
     updated_at = now()
 FROM campaigns c
 WHERE c.id = d.campaign_id AND d.status = 'in_flight' AND d.lease_until < now()
+RETURNING d.channel, d.status
 `
 
+type ReapExpiredRow struct {
+	Channel string
+	Status  string
+}
+
 // ReapExpired changes the owner, so it increments lease_version (D-02). It does not touch deadline_at or attempts.
-// A row of a cancelled campaign ends as cancelled.
-func (q *Queries) ReapExpired(ctx context.Context) (int64, error) {
-	result, err := q.db.Exec(ctx, reapExpired)
+// A row of a cancelled campaign ends as cancelled. At reap_count + 1 >= reap_limit the row ends as failed
+// with last_error 'reap_limit'. Else it is retry_scheduled. It returns channel and new status for the counter (D-09).
+func (q *Queries) ReapExpired(ctx context.Context, reapLimit int32) ([]ReapExpiredRow, error) {
+	rows, err := q.db.Query(ctx, reapExpired, reapLimit)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	return result.RowsAffected(), nil
+	defer rows.Close()
+	var items []ReapExpiredRow
+	for rows.Next() {
+		var i ReapExpiredRow
+		if err := rows.Scan(&i.Channel, &i.Status); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const releaseLease = `-- name: ReleaseLease :execrows

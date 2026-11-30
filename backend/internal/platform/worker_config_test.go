@@ -59,6 +59,35 @@ func TestLoadWorkerConfig(t *testing.T) {
 	}
 }
 
+func TestWorkerConfigReapLimit(t *testing.T) {
+	tests := []struct {
+		name, value, wantErr string
+		want                 int
+	}{
+		{"default", "", "", 5},
+		{"explicit", "9", "", 9},
+		{"not a number", "many", "REAP_LIMIT", 0},
+		{"zero", "0", "REAP_LIMIT", 0},
+		{"negative", "-1", "REAP_LIMIT", 0},
+		{"too large", "100000", "REAP_LIMIT", 0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			m := map[string]string{"DATABASE_URL": "postgres://x", "PROVIDER_URL": "http://p:8081", "REAP_LIMIT": tc.value}
+			cfg, err := LoadWorkerConfig(func(k string) string { return m[k] })
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("want error with %q, got %v", tc.wantErr, err)
+				}
+				return
+			}
+			if err != nil || cfg.ReapLimit != tc.want {
+				t.Fatalf("limit = %d, err %v, want %d", cfg.ReapLimit, err, tc.want)
+			}
+		})
+	}
+}
+
 func TestWorkerConfigStringHidesSecrets(t *testing.T) {
 	cfg := WorkerConfig{DatabaseURL: "postgres://user:pw@h/db", ProviderURL: "http://p:8081"} //nolint:gosec // Fake value. The test checks that String() hides it.
 	if s := cfg.String(); strings.Contains(s, "pw") || strings.Contains(s, "user") {

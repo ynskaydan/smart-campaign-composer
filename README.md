@@ -267,7 +267,7 @@ Out of scope (D-12 and "Out of scope" in `DECISIONS.md`). Each one is outside th
 - The `Müşterimiz` name fallback forces UCS-2 encoding, so an SMS with this fallback can use more segments (D-04).
 - A segment with a window other than 30 days (for example 60) can give a rare false `409` at approval (D-06).
 - A user with a longer `first_name` who joins the audience during approval is not checked. No api or worker code writes users or consents, so only the seed can cause this (D-06).
-- Nothing limits how often the reaper can release one row. A row whose result write always fails loops. The idempotency key stops a duplicate delivery (D-02).
+- A row that reaches the reap limit (`REAP_LIMIT`, default 5) ends as `failed` with `last_error = 'reap_limit'`. The provider may have accepted the message before the failure. The idempotency key stops a duplicate only if the provider honours it (D-02, D-07).
 - A cancel does not stop messages already in flight (D-06).
 - Email dedupe lowercases ASCII only (`COLLATE "C"`, D-07). Emails that differ only in non-ASCII case, for example `Ç@x.com` and `ç@x.com`, are not duplicates. The seed uses ASCII emails.
 - A scheduled campaign freezes its audience at approval. "Last N days" is evaluated then, not at the send time (D-13).

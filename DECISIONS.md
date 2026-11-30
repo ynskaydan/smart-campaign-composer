@@ -95,7 +95,7 @@ Claim model inside Q1:
 - The outcome counter `deliveries_total` changes only when the fenced update changes 1 row. The request counter `provider_requests_total` counts HTTP requests and does not depend on it (D-09).
 - The reaper releases expired leases.
 - A requeue after a 429 pause (D-08) is an ownership change. It increments `lease_version`, like the reaper release and the shutdown release.
-- The reaper changes the owner, so it increments `lease_version`. It does not change `deadline_at` or `attempts`: a crash is not the fault of the message.
+- The reaper changes the owner, so it increments `lease_version`. It does not change `deadline_at` or `attempts`: a crash is not the fault of the message. It increments `reap_count`. A row at the reap limit fails (see Consequences).
 - A claim takes only rows of an approved campaign. A reaped, released or retried row of a cancelled campaign ends as `cancelled`, not `retry_scheduled` (D-06).
 - **Invariant:** `lease_version` increments on every ownership change: claim, reaper release, graceful-shutdown release, and requeue during a 429 pause (D-08). Fencing depends on this one rule.
 - A retry is safe because the idempotency key does not change (D-07).
@@ -111,7 +111,8 @@ Claim model inside Q1:
 - One version rule for every ownership change keeps fencing in one mechanism. An extra `status = 'in_flight'` condition would split it into two.
 
 ### Consequences
-- **Known limitation.** Nothing limits how often the reaper can release one row. A row whose result write fails every time (a permanent database error, for example a provider `message_id` with a NUL character, which PostgreSQL `text` rejects) loops: claim, send, failed write, lease expires, reap. The idempotency key stops a duplicate delivery. The retry budget does not cover this loop, because the reaper does not change `attempts` or `deadline_at`. A cap on reaps per row is out of scope. README lists this limitation. The review found this (NUL in `message_id`). The owner chose not to strip the character.
+- **Reap limit.** Each reaper release increments `reap_count` on the row. At `reap_count + 1 >= REAP_LIMIT` the reaper sets `failed` with `last_error = 'reap_limit'`. Else it sets `retry_scheduled`. A cancelled campaign wins: the row ends as `cancelled`. `REAP_LIMIT` is a worker setting, default 5, range 1 to 1000. The limit is passed as a query parameter. A row whose result write always fails (a permanent database error, for example a provider `message_id` with a NUL character, which PostgreSQL `text` rejects) no longer loops: it fails after `REAP_LIMIT` releases. The reaper counts `deliveries_total{result="failed"}` only for rows it sets to `failed` (`RETURNING`). A stale worker is fenced out by the `lease_version` increment, so it cannot change the row later. The review found the loop (NUL in `message_id`). The owner chose not to strip the character and added the limit.
+- The reap limit counts crashes and slow writes, not message errors. A healthy row that loses its lease 5 times (for example a worker that crashes in a loop) also fails. This is the intended stop. The provider may have accepted the message before the failure. The row then shows `failed`, and the provider idempotency key stops a duplicate (D-07).
 - The reaper is a required component. Without it, a worker crash leaves rows in `in_flight` forever.
 - Polling adds database load. This is acceptable at seed scale (D-10).
 - A worker crash after the provider call and before the status write causes a retry. D-07 makes that retry safe.

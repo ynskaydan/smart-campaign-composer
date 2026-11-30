@@ -19,6 +19,7 @@ const (
 	defaultPoolSize    = 32
 	defaultDrain       = 10 * time.Second // D-09. The worker service has stop_grace_period 15 s.
 	defaultReapEvery   = 5 * time.Second
+	defaultReapLimit   = 5
 	defaultLeaderRetry = 2 * time.Second
 	claimTimeout       = 5 * time.Second
 	dbTimeout          = 10 * time.Second // default of WorkerConfig.DBTimeout
@@ -39,6 +40,7 @@ type WorkerConfig struct {
 	IdleWait    time.Duration // wait after an idle claim. Default 500 ms.
 	Drain       time.Duration // time for in-flight sends at shutdown. Default 10 s (D-09).
 	ReapEvery   time.Duration // reaper interval. Default 5 s.
+	ReapLimit   int           // reaper releases per row before it fails the row. Default 5 (D-02).
 	DBTimeout   time.Duration // limit of one group of database calls in a handler. Default 10 s.
 	LeaderRetry time.Duration // wait before the next try to become leader. Default 2 s.
 	Now         func() time.Time
@@ -69,6 +71,9 @@ func NewWorker(cfg WorkerConfig) *Worker {
 	}
 	if cfg.ReapEvery <= 0 {
 		cfg.ReapEvery = defaultReapEvery
+	}
+	if cfg.ReapLimit <= 0 {
+		cfg.ReapLimit = defaultReapLimit
 	}
 	if cfg.LeaderRetry <= 0 {
 		cfg.LeaderRetry = defaultLeaderRetry
@@ -215,12 +220,19 @@ func (w *Worker) reap(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			n, err := ReapExpired(ctx, w.cfg.DB)
+			r, err := ReapExpired(ctx, w.cfg.DB, w.cfg.ReapLimit)
 			switch {
 			case err != nil && ctx.Err() == nil:
 				slog.Error("worker: reaper", "err", err)
-			case n > 0:
-				slog.Warn("worker: reaper released expired leases", "rows", n)
+			case r.Released > 0:
+				slog.Warn("worker: reaper released expired leases", "rows", r.Released)
+			}
+			// The reaper is the only writer of these outcomes, so it counts them here (D-02, D-09).
+			for ch, n := range r.Failed {
+				slog.Error("worker: reap limit reached, rows failed", "channel", ch, "rows", n)
+				for i := int64(0); i < n; i++ {
+					w.cfg.Recorder.Delivered(ch, ResultFailed)
+				}
 			}
 		}
 	}
