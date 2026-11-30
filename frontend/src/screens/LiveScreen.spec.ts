@@ -88,6 +88,10 @@ describe('LiveScreen', () => {
     await flushPromises()
     expect(calls.find((c) => c.key.endsWith('/cancel'))?.body).toEqual({ version: 4 })
     expect(w.text()).toContain('Kampanya iptal edildi')
+    // After a cancel the cancel card is gone and the summary with the next step shows (U10).
+    expect(w.find('[data-testid=cancel]').exists()).toBe(false)
+    expect(w.get('[data-testid=finish-card]').classes()).toContain('is-cancelled')
+    expect(w.find('[data-testid=stream-state]').exists()).toBe(false)
     w.unmount()
   })
 
@@ -100,7 +104,11 @@ describe('LiveScreen', () => {
     await flushPromises()
     await vi.waitFor(() => expect(w.get('[data-testid=campaign-status]').text()).toBe('Tamamlandı'))
     expect(w.get('[data-testid=campaign-status]').classes()).toContain('ok')
-    expect(w.get('[data-testid=cancel]').attributes('disabled')).toBeDefined()
+    // A finished run has nothing left to cancel. The cancel card is gone and the next step shows (U10).
+    expect(w.find('[data-testid=cancel]').exists()).toBe(false)
+    expect(w.get('[data-testid=finish-card]').text()).toContain('Gönderim tamamlandı')
+    expect(w.get('[data-testid=finish-summary]').text()).toBe('10 gönderildi.')
+    expect(w.find('[data-testid=stream-state]').exists()).toBe(false)
     w.unmount()
   })
 

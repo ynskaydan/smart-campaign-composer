@@ -41,7 +41,7 @@ docker compose up
 - First run: about 3 min on a clean Docker cache (image pull and build). Measured on Apple Silicon (arm64) with Docker Desktop. A slower machine or network can take up to 10 min. Later runs start in a few seconds.
 - The stack is ready when http://localhost:8080/readyz returns `"status":"ok"`. `migrate` and `seed` exit after they finish. This is normal. Then open http://localhost:5173.
 - If the first run is much slower, the cause is usually the image pull. Run `docker compose pull --ignore-buildable` first. Then run `docker compose up`.
-- No `.env` is necessary. Without an API key the app uses the mock LLM. The UI shows a MOCK LLM banner. `/readyz` returns `"mock_llm": true`.
+- No `.env` is necessary. Without an API key the app uses the mock LLM. The UI shows a MOCK LLM badge in the app bar. `/readyz` returns `"mock_llm": true`.
 - Frontend: http://localhost:5173
 - API: http://localhost:8080. `/healthz` and `/readyz` are open. `/health` is an alias of `/healthz`. The port is bound to localhost only.
 - Routes under `/api/` need `Authorization: Bearer dev-token`. Set `APP_TOKEN` to change it (D-12).

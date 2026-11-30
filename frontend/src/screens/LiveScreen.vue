@@ -118,6 +118,17 @@ const scheduledAt = computed(() => snap.value?.scheduled_at ?? campaign.value?.s
 const waiting = computed(() =>
   campaignStatus.value === 'approved' && !!scheduledAt.value && Date.parse(scheduledAt.value) > now.value)
 const canCancel = computed(() => campaignStatus.value === 'approved' && !finished.value && !cancelling.value)
+// The run is over: every row is final, or the campaign was cancelled. The screen then shows a summary and the next step.
+const over = computed(() => finished.value || cancelled.value)
+const summaryText = computed(() => {
+  const c = snap.value?.counts
+  if (!c) return ''
+  const parts = [`${fmt.format(c.sent ?? 0)} gönderildi`]
+  if (c.failed) parts.push(`${fmt.format(c.failed)} başarısız`)
+  if (c.skipped) parts.push(`${fmt.format(c.skipped)} atlandı`)
+  if (c.cancelled) parts.push(`${fmt.format(c.cancelled)} iptal edildi`)
+  return parts.join(', ')
+})
 
 async function cancel() {
   if (!campaign.value) return
@@ -151,34 +162,54 @@ const stateClass = computed(() => (state.value === 'live' && !slow.value ? 'ok' 
 </script>
 
 <template>
-  <h1>Canlı izleme</h1>
-  <p class="muted">Gönderim durumu her saniye güncellenir.</p>
+  <div class="page-head">
+    <div>
+      <h1>Canlı izleme</h1>
+      <p class="muted">Gönderim durumu her saniye güncellenir.</p>
+    </div>
+  </div>
 
   <div v-if="failed" class="notice block" role="alert">{{ error }}</div>
-  <div v-else-if="!campaign" class="card"><span class="spinner" aria-hidden="true" />Yükleniyor…</div>
+  <div v-else-if="!campaign" class="card"><span class="spinner" aria-hidden="true" /> Yükleniyor…</div>
 
   <template v-else>
     <p v-for="(w, i) in approvalWarnings" :key="i" class="notice warning" role="status">{{ warningText(w) }}</p>
+
+    <div
+      v-if="over" class="card finish-card" :class="{ 'has-failures': hasFailures && !cancelled, 'is-cancelled': cancelled }"
+      data-testid="finish-card"
+    >
+      <h2>{{ cancelled ? 'Kampanya iptal edildi' : hasFailures ? 'Gönderim hatalarla tamamlandı' : 'Gönderim tamamlandı' }}</h2>
+      <p v-if="cancelled" class="muted">
+        Kampanya iptal edildi. Gönderilmemiş mesajlar iptal edildi. Sağlayıcıya çıkmış mesajlar tamamlanır.
+      </p>
+      <p v-if="summaryText" class="mb-0" data-testid="finish-summary">{{ summaryText }}.</p>
+      <div class="actions">
+        <button class="btn primary" type="button" @click="go({ name: 'brief' })">Yeni kampanya</button>
+        <button class="btn" type="button" @click="go({ name: 'list' })">Kampanyalar</button>
+      </div>
+    </div>
+
     <div class="card">
       <div class="live-head">
         <div>
           <h2>Kampanya #{{ campaign.id }}</h2>
-          <p class="small muted" data-testid="rule-text">{{ campaign.rule_text }}</p>
+          <p class="small muted mb-0" data-testid="rule-text">{{ campaign.rule_text }}</p>
         </div>
         <div class="live-meta">
-          <span class="pill" :class="stateClass" data-testid="stream-state" role="status">{{ stateText }}</span>
+          <span v-if="!over" class="pill" :class="stateClass" data-testid="stream-state" role="status">{{ stateText }}</span>
           <span class="pill" :class="cancelled ? 'block' : finished ? (hasFailures ? 'warning' : 'ok') : 'info'" data-testid="campaign-status">
             {{ finished && !cancelled ? (hasFailures ? 'Tamamlandı, hatalarla' : 'Tamamlandı') : campaignStatusLabel[campaignStatus] ?? campaignStatus }}
           </span>
         </div>
       </div>
 
-      <p v-if="waiting" class="notice info" role="status" data-testid="scheduled">
+      <p v-if="waiting" class="notice info mt-3" role="status" data-testid="scheduled">
         Zamanlandı: {{ formatIstanbul(scheduledAt) }} (İstanbul saati).
         {{ fmt.format(snap?.counts.pending ?? 0) }} mesaj bekliyor. İptal ederseniz hiçbiri gönderilmez.
       </p>
 
-      <div v-if="!snap" class="muted"><span class="spinner" aria-hidden="true" />İlk veri bekleniyor…</div>
+      <div v-if="!snap" class="muted mt-3"><span class="spinner" aria-hidden="true" /> İlk veri bekleniyor…</div>
       <template v-else>
         <div
           class="bar" role="progressbar" :aria-valuenow="percent" aria-valuemin="0" aria-valuemax="100"
@@ -186,19 +217,19 @@ const stateClass = computed(() => (state.value === 'live' && !slow.value ? 'ok' 
         >
           <div class="bar-fill" :style="{ width: percent + '%' }" />
         </div>
-        <p class="small" aria-live="off">
+        <p class="small mb-0" aria-live="off">
           <strong data-testid="progress">{{ fmt.format(done) }} / {{ fmt.format(total) }}</strong>
           tamamlandı (%{{ percent }})
           <span v-if="rate !== null" class="muted"> · yaklaşık {{ fmt.format(Math.round(rate)) }} mesaj/sn</span>
         </p>
       </template>
-      <p v-if="state === 'live' && slow && snap" class="notice warning" role="status">
+      <p v-if="!over && state === 'live' && slow && snap" class="notice warning mt-3" role="status">
         {{ ageSeconds }} sn'dir yeni veri gelmedi. Bağlantı yavaş olabilir.
       </p>
-      <p v-if="state === 'reconnecting'" class="notice warning" role="status">
+      <p v-if="!over && state === 'reconnecting'" class="notice warning mt-3" role="status">
         Canlı bağlantı kesildi.{{ snap ? ' Son bilinen durum gösteriliyor.' : '' }} Otomatik yeniden bağlanılıyor.
       </p>
-      <p v-if="state === 'stopped'" class="notice block" role="alert">
+      <p v-if="!over && state === 'stopped'" class="notice block mt-3" role="alert">
         Canlı bağlantı kapandı. Durum güncellenmiyor. Sayfayı yenileyin.
       </p>
     </div>
@@ -214,7 +245,7 @@ const stateClass = computed(() => (state.value === 'live' && !slow.value ? 'ok' 
         >
           <div class="bar-fill" :style="{ width: r.percent + '%' }" />
         </div>
-        <p class="small muted" style="margin: 0">
+        <p class="small muted mb-0">
           {{ fmt.format(r.finished) }} / {{ fmt.format(r.all) }} tamamlandı ·
           gönderildi {{ fmt.format(r.sent) }} · başarısız {{ fmt.format(r.failed) }} · bekleyen {{ fmt.format(r.pending) }}
         </p>
@@ -232,7 +263,7 @@ const stateClass = computed(() => (state.value === 'live' && !slow.value ? 'ok' 
         >
           <div class="bar-fill" :style="{ width: r.percent + '%' }" />
         </div>
-        <p class="small muted" style="margin: 0">
+        <p class="small muted mb-0">
           {{ fmt.format(r.finished) }} / {{ fmt.format(r.all) }} tamamlandı ·
           gönderildi {{ fmt.format(r.sent) }} · başarısız {{ fmt.format(r.failed) }} · bekleyen {{ fmt.format(r.pending) }}
         </p>
@@ -249,30 +280,25 @@ const stateClass = computed(() => (state.value === 'live' && !slow.value ? 'ok' 
 
     <div v-if="error" class="notice block" role="alert">{{ error }}</div>
 
-    <div class="card">
+    <div v-if="!over" class="card">
       <h2>İptal</h2>
-      <p v-if="cancelled" class="muted">
-        Kampanya iptal edildi. Gönderilmemiş mesajlar iptal edildi. Sağlayıcıya çıkmış mesajlar tamamlanır.
+      <p class="muted">
+        İptal, sırada bekleyen mesajları durdurur. Sağlayıcıya çıkmış mesajlar tamamlanır. İşlem geri alınamaz.
       </p>
-      <template v-else>
-        <p class="muted">
-          İptal, sırada bekleyen mesajları durdurur. Sağlayıcıya çıkmış mesajlar tamamlanır. İşlem geri alınamaz.
-        </p>
-        <div v-if="!confirming" class="actions" style="margin-top: 0">
-          <button class="btn" type="button" :disabled="!canCancel" data-testid="cancel" @click="confirming = true">
-            Kampanyayı iptal et
-          </button>
-        </div>
-        <div v-else class="actions" style="margin-top: 0" role="group" aria-label="İptal onayı">
-          <button class="btn danger" type="button" :disabled="cancelling" data-testid="cancel-confirm" @click="cancel">
-            <span v-if="cancelling" class="spinner" aria-hidden="true" />Evet, iptal et
-          </button>
-          <button class="btn" type="button" :disabled="cancelling" @click="confirming = false">Vazgeç</button>
-        </div>
-      </template>
+      <div v-if="!confirming" class="actions flush">
+        <button class="btn" type="button" :disabled="!canCancel" data-testid="cancel" @click="confirming = true">
+          Kampanyayı iptal et
+        </button>
+      </div>
+      <div v-else class="actions flush" role="group" aria-label="İptal onayı">
+        <button class="btn danger" type="button" :disabled="cancelling" data-testid="cancel-confirm" @click="cancel">
+          <span v-if="cancelling" class="spinner" aria-hidden="true" />Evet, iptal et
+        </button>
+        <button class="btn" type="button" :disabled="cancelling" @click="confirming = false">Vazgeç</button>
+      </div>
     </div>
 
-    <div class="actions">
+    <div v-if="!over" class="actions">
       <button class="btn" type="button" @click="go({ name: 'brief' })">Yeni kampanya</button>
     </div>
   </template>

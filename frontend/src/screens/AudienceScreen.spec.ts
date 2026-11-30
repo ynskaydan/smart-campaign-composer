@@ -110,4 +110,132 @@ describe('restore of the draft after a reload', () => {
     expect(JSON.parse(sessionStorage.getItem(DRAFT_KEY) ?? '{}').brief).toBe('ilk brief')
     w.unmount()
   })
+
+  describe('count refresh after an edit', () => {
+    afterEach(() => vi.useRealTimers())
+
+    it('asks for new counts once, after a pause that restarts on each edit', async () => {
+      useDraft().start('b', rule, 'Kural')
+      const { calls } = stubFetch({ 'POST /api/segments/preview': () => json(200, preview) })
+      // Only the timers are fake. flushPromises needs the real setImmediate.
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const w = mount(AudienceScreen)
+      await flushPromises()
+      const previews = () => calls.filter((c) => c.key === 'POST /api/segments/preview').length
+      expect(previews()).toBe(1)
+
+      const boxes = w.findAll('input[type=checkbox]')
+      await boxes[0]!.setValue(true)
+      vi.advanceTimersByTime(300)
+      await boxes[1]!.setValue(true) // a second edit restarts the pause
+      vi.advanceTimersByTime(399)
+      await flushPromises()
+      expect(previews()).toBe(1)
+      // The button stays closed and says why.
+      expect(w.get('[data-testid=audience-why]').text()).toContain('güncelleniyor')
+      expect(w.findAll('button.btn.primary').at(-1)!.attributes('disabled')).toBeDefined()
+
+      vi.advanceTimersByTime(1)
+      await flushPromises()
+      expect(previews()).toBe(2)
+      expect(w.find('[data-testid=audience-why]').exists()).toBe(false)
+      expect(w.findAll('button.btn.primary').at(-1)!.attributes('disabled')).toBeUndefined()
+      w.unmount()
+    })
+
+    it('does not refresh after the screen is gone', async () => {
+      useDraft().start('b', rule, 'Kural')
+      const { calls } = stubFetch({ 'POST /api/segments/preview': () => json(200, preview) })
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const w = mount(AudienceScreen)
+      await flushPromises()
+      await w.get('input[type=checkbox]').setValue(true)
+      w.unmount()
+      vi.advanceTimersByTime(1000)
+      await flushPromises()
+      expect(calls.filter((c) => c.key === 'POST /api/segments/preview')).toHaveLength(1)
+    })
+
+    it('an old preview response never overwrites a newer one', async () => {
+      useDraft().start('b', rule, 'Kural')
+      // This fetch ignores the abort signal, like a response that was already on its way. Only the screen can drop it.
+      let held: (r: Response) => void = () => {}
+      let n = 0
+      vi.stubGlobal('fetch', vi.fn(async () => {
+        n++
+        if (n === 1) return json(200, preview) // the first look at mount
+        if (n === 2) return new Promise<Response>((resolve) => { held = resolve }) // the old request: slow
+        return json(200, { ...preview, sms: 222, rule_text: 'Yeni kural' }) // the newer request: fast
+      }))
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const w = mount(AudienceScreen)
+      await flushPromises()
+      const boxes = w.findAll('input[type=checkbox]')
+      await boxes[0]!.setValue(true)
+      vi.advanceTimersByTime(400) // request 2 starts and waits
+      await flushPromises()
+      await boxes[1]!.setValue(true)
+      vi.advanceTimersByTime(400) // request 3 starts and ends
+      await flushPromises()
+      expect(w.get('[data-testid=count-sms]').text()).toBe('222')
+      // The old response arrives late, with old counts.
+      held(json(200, { ...preview, sms: 111, rule_text: 'Eski kural' }))
+      await flushPromises()
+      expect(w.get('[data-testid=count-sms]').text()).toBe('222')
+      expect(w.get('[data-testid=rule-text]').text()).toBe('Yeni kural')
+      expect(w.find('[data-testid=audience-why]').exists()).toBe(false)
+      w.unmount()
+    })
+
+    it('keeps the next step closed when an answer arrives while a newer edit waits for its pause', async () => {
+      useDraft().start('b', rule, 'Kural')
+      let held: (r: Response) => void = () => {}
+      let n = 0
+      vi.stubGlobal('fetch', vi.fn(async () => {
+        n++
+        if (n === 1) return json(200, preview)
+        if (n === 2) return new Promise<Response>((resolve) => { held = resolve })
+        return json(200, { ...preview, sms: 222 })
+      }))
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const w = mount(AudienceScreen)
+      await flushPromises()
+      const boxes = w.findAll('input[type=checkbox]')
+      const next = () => w.findAll('button.btn.primary').at(-1)!
+      await boxes[0]!.setValue(true)
+      vi.advanceTimersByTime(400) // request 2 starts and waits
+      await flushPromises()
+      await boxes[1]!.setValue(true) // a newer edit: its pause is running
+      held(json(200, { ...preview, sms: 111 })) // the answer for the older rule arrives now
+      await flushPromises()
+      expect(next().attributes('disabled')).toBeDefined()
+      expect(w.get('[data-testid=audience-why]').text()).toContain('güncelleniyor')
+      vi.advanceTimersByTime(400) // the pause ends. The refresh for the newest rule runs.
+      await flushPromises()
+      expect(w.get('[data-testid=count-sms]').text()).toBe('222')
+      expect(next().attributes('disabled')).toBeUndefined()
+      w.unmount()
+    })
+
+    it('offers a retry after a failed refresh and keeps the next step closed', async () => {
+      useDraft().start('b', rule, 'Kural')
+      let n = 0
+      stubFetch({
+        'POST /api/segments/preview': () => (++n === 2 ? json(500, { error: 'internal' }) : json(200, preview)),
+      })
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const w = mount(AudienceScreen)
+      await flushPromises()
+      await w.get('input[type=checkbox]').setValue(true)
+      vi.advanceTimersByTime(400)
+      await flushPromises()
+      expect(w.get('[data-testid=audience-why]').text()).toContain('alınamadı')
+      expect(w.findAll('button.btn.primary').at(-1)!.attributes('disabled')).toBeDefined()
+      await w.findAll('button').find((b) => b.text() === 'Tekrar dene')!.trigger('click')
+      await flushPromises()
+      expect(w.find('[data-testid=audience-why]').exists()).toBe(false)
+      w.unmount()
+    })
+  })
 })
+

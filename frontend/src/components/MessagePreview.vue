@@ -18,10 +18,10 @@ const body = computed(() => fill(props.content.email_body))
     <p class="muted small">Önizleme örnek isimle gösterilir: {{ sample }}.</p>
     <h2>SMS</h2>
     <div class="bubble" :class="{ empty: !sms }" data-testid="sms-preview">{{ sms || EMPTY }}</div>
-    <p v-if="estimate" class="muted small" style="margin-top: .4rem">
+    <p v-if="estimate" class="muted small mt-1">
       {{ estimate.encoding === 'ucs2' ? 'UCS-2' : 'GSM-7' }} · {{ estimate.segments }} segment
     </p>
-    <h2 style="margin-top: 1rem">E-posta</h2>
+    <h2 class="mt-4">E-posta</h2>
     <div class="mail" :class="{ empty: !subject && !body }" data-testid="email-preview">
       <div v-if="!subject && !body" class="body">{{ EMPTY }}</div>
       <template v-else>

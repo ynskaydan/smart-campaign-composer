@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { api, ApiError } from '@/api/client'
 import type { Campaign, Content, Issue, IssueField, Lang, SetTexts, Texts, Variant } from '@/api/types'
+import BriefSummary from '@/components/BriefSummary.vue'
 import IssueList from '@/components/IssueList.vue'
 import MessagePreview from '@/components/MessagePreview.vue'
 import { errorText, fieldLabel, isStaleError, issueText, setLabel } from '@/lib/messages'
@@ -35,6 +36,9 @@ const repair = ref<Issue[] | null>(null) // issues of the last failed attempt, d
 const notice = ref('')
 const error = ref('')
 const stale = ref(false) // the campaign changed elsewhere. A reload is needed.
+// A failed generation offers "Yeniden üret" inside the notice, close to the error (U4).
+const genFailed = ref(false)
+const noticeCanGenerate = ref(false)
 const saving = ref(false)
 let ctrl: AbortController | null = null
 let loadCtrl: AbortController | null = null
@@ -55,11 +59,21 @@ const dirty = computed(() =>
   required.value.some((r) => TEXT_FIELDS.some((f) => form.sets[r.key]?.[f] !== savedTexts(r)[f])))
 const issues = computed(() => campaign.value?.issues ?? [])
 const hasBlock = computed(() => issues.value.some((i) => i.severity === 'block'))
+const blockCount = computed(() => issues.value.filter((i) => i.severity === 'block').length)
 const needsReview = computed(() => campaign.value?.status === 'needs_review')
 const canApprove = computed(() =>
   phase.value === 'ready' && !dirty.value && !!campaign.value?.content &&
   campaign.value.status === 'draft' && !hasBlock.value)
 
+// The reason that the approval is closed. It sits next to the button (U3).
+const approveWhy = computed(() => {
+  if (canApprove.value) return ''
+  if (streaming.value) return 'İçerik üretilirken onay kapalı.'
+  if (dirty.value) return 'Önce düzenlemeyi kaydedin.'
+  if (hasBlock.value) return `${blockCount.value} engel var. Engeller kalkana kadar onay kapalı.`
+  if (!campaign.value?.content) return 'Henüz içerik yok.'
+  return 'Onay şu an kapalı.'
+})
 const inSet = (i: Issue, r: SetRef) => i.variant === r.variant && i.lang === r.lang
 // The issues of one field of the open tab. discount_percent is one fact for all sets: its issues show on every tab.
 function forField(f: IssueField): Issue[] {
@@ -126,7 +140,9 @@ async function generate(fb: string) {
   attempt.value = 1
   repair.value = null
   notice.value = ''
+  noticeCanGenerate.value = false
   error.value = ''
+  genFailed.value = false
   stale.value = false
   clearTexts()
   let terminal = false
@@ -156,6 +172,7 @@ async function generate(fb: string) {
         case 'refused':
           terminal = true
           error.value = `Model bu içeriği üretmeyi reddetti: ${ev.data.reason}`
+          genFailed.value = true
           fillForm(campaign.value.content)
           break
         case 'conflict':
@@ -165,12 +182,14 @@ async function generate(fb: string) {
         case 'error':
           terminal = true
           fail(new ApiError(0, ev.data.code, {}))
+          genFailed.value = !stale.value
           fillForm(campaign.value.content)
           break
       }
     }
     if (!terminal) {
       error.value = 'Bağlantı yarıda kesildi. İçerik kaydedilmedi.'
+      genFailed.value = true
       fillForm(campaign.value.content)
     }
   } catch (e) {
@@ -178,6 +197,7 @@ async function generate(fb: string) {
       notice.value = 'Üretim durduruldu. Kampanyada değişiklik yapılmadı.'
     } else {
       fail(e)
+      genFailed.value = !stale.value
     }
     fillForm(campaign.value.content)
   } finally {
@@ -197,8 +217,10 @@ async function save() {
   }
   saving.value = true
   error.value = ''
+  genFailed.value = false
   stale.value = false
   notice.value = ''
+  noticeCanGenerate.value = false
   try {
     const sets: SetTexts[] = required.value.map((r) => ({
       variant: r.variant, lang: r.lang, ...(form.sets[r.key] ?? emptyTexts()),
@@ -217,13 +239,16 @@ async function setAB(on: boolean) {
   if (!campaign.value || saving.value || streaming.value || dirty.value) return
   saving.value = true
   error.value = ''
+  genFailed.value = false
   stale.value = false
   notice.value = ''
+  noticeCanGenerate.value = false
   try {
     campaign.value = await api.saveSettings(campaign.value.id, campaign.value.version, on)
     fillForm(campaign.value.content)
     if (on && campaign.value.issues.some((i) => i.code === 'missing_set')) {
       notice.value = 'A/B açıldı. B varyantı için metin yok. Yeniden üretin veya elle yazıp kaydedin.'
+      noticeCanGenerate.value = true
     }
   } catch (e) {
     fail(e)
@@ -240,41 +265,54 @@ const previewEstimate = computed(() => {
 </script>
 
 <template>
-  <h1>İçerik</h1>
-  <p class="muted">SMS ve e-posta metni. Metni düzenleyebilirsiniz. Onay için engel kalmamalı.</p>
+  <div class="page-head">
+    <div>
+      <h1>İçerik</h1>
+      <p class="muted">Metinleri düzenleyin veya yeniden üretin.</p>
+    </div>
+  </div>
 
-  <div v-if="phase === 'loading'" class="card"><span class="spinner" aria-hidden="true" />Kampanya yükleniyor…</div>
+  <div v-if="phase === 'loading'" class="card"><span class="spinner" aria-hidden="true" /> Kampanya yükleniyor…</div>
   <div v-else-if="phase === 'failed'" class="notice block" role="alert">
     {{ error }}
     <div class="actions"><button class="btn" type="button" @click="load">Tekrar dene</button></div>
   </div>
 
   <template v-else-if="campaign">
-    <div class="card">
-      <h2>Kampanya #{{ campaign.id }}</h2>
-      <p class="small" style="white-space: pre-wrap">{{ campaign.brief }}</p>
-      <p class="small muted" data-testid="rule-text">{{ campaign.rule_text }}</p>
-    </div>
+    <BriefSummary :brief="campaign.brief" :rule-text="campaign.rule_text" :label="`Kampanya #${campaign.id}`" />
 
     <div v-if="streaming" class="notice info" role="status">
-      <span class="spinner" aria-hidden="true" />
-      <template v-if="attempt === 1">İçerik üretiliyor…</template>
-      <template v-else>Üretilen içerik doğrulamadan geçmedi. Onarım denemesi {{ attempt - 1 }}/2…</template>
-      <button class="btn" type="button" style="margin-left: .75rem" @click="stop">Durdur</button>
-      <ul v-if="repair?.length" style="margin-top: .5rem">
+      <div class="actions flush">
+        <span class="spinner" aria-hidden="true" />
+        <span v-if="attempt === 1">İçerik üretiliyor…</span>
+        <span v-else>Üretilen içerik doğrulamadan geçmedi. Onarım denemesi {{ attempt - 1 }}/2…</span>
+        <button class="btn sm" type="button" @click="stop">Durdur</button>
+      </div>
+      <ul v-if="repair?.length" class="mt-2">
         <li v-for="(i, n) in repair" :key="n">
           <template v-if="i.variant && i.lang">{{ setLabel(i.variant, i.lang) }}. </template>{{ fieldLabel[i.field] ?? i.field }}. {{ issueText(i, null) }}
         </li>
       </ul>
     </div>
-    <p v-if="notice" class="notice warning" role="status">{{ notice }}</p>
+    <div v-if="notice" class="notice warning" role="status">
+      {{ notice }}
+      <div v-if="noticeCanGenerate && !streaming" class="actions">
+        <button class="btn sm" type="button" :disabled="saving" @click="generate(feedback.trim())">Yeniden üret</button>
+      </div>
+    </div>
     <div v-if="error" class="notice block" role="alert">
       {{ error }}
-      <div v-if="stale" class="actions"><button class="btn" type="button" @click="load">Yenile</button></div>
+      <div v-if="stale" class="actions"><button class="btn sm" type="button" @click="load">Yenile</button></div>
+      <div v-else-if="genFailed && !streaming" class="actions">
+        <button class="btn sm" type="button" @click="generate(feedback.trim())">Yeniden üret</button>
+      </div>
     </div>
-    <p v-if="needsReview && !streaming" class="notice block" role="alert">
+    <div v-if="needsReview && !streaming" class="notice block" role="alert">
       İnceleme gerekli. Model geçerli içerik üretemedi. Engelleri elle düzeltip kaydedin veya geri bildirimle yeniden üretin. Engeller kalkana kadar onay kapalıdır.
-    </p>
+      <div class="actions">
+        <button class="btn sm" type="button" @click="generate(feedback.trim())">Yeniden üret</button>
+      </div>
+    </div>
 
     <div class="card ab-card">
       <label class="ab-switch">
@@ -284,25 +322,29 @@ const previewEstimate = computed(() => {
         >
         A/B testi: iki varyant, alıcılar %50 / %50 bölünür
       </label>
-      <p class="muted small">
-        Bölünme sabittir. Aynı kişi SMS ve e-postada aynı varyantı alır. B varyantı farklı bir açıyla yazılır. İndirim oranı ve bilgiler aynı kalır.
-        Her alıcı kendi dilindeki metni alır: TR ve EN sekmeleri her zaman gerekir.
-        <template v-if="dirty"> Önce düzenlemeyi kaydedin.</template>
-      </p>
+      <p v-if="dirty && !streaming" class="hint">Önce düzenlemeyi kaydedin.</p>
+      <details class="more mt-2">
+        <summary>Nasıl çalışır?</summary>
+        <p>Bölünme sabittir. Aynı kişi SMS ve e-postada aynı varyantı alır.</p>
+        <p>B varyantı farklı bir açıyla yazılır. İndirim oranı ve bilgiler aynı kalır.</p>
+        <p class="mb-0">Her alıcı kendi dilindeki metni alır: TR ve EN sekmeleri her zaman gerekir.</p>
+      </details>
+    </div>
+
+    <div class="tabs" role="tablist" aria-label="Metin setleri">
+      <button
+        v-for="r in required" :key="r.key" type="button" role="tab" class="tab"
+        :class="{ active: r.key === tab.key }" :aria-selected="r.key === tab.key"
+        :data-testid="`tab-${r.variant}-${r.lang}`" @click="tabKey = r.key"
+      >
+        {{ setLabel(r.variant, r.lang) }}
+        <span v-if="blocksOf(r)" class="tab-flag" :title="`${blocksOf(r)} engel`">!</span>
+      </button>
     </div>
 
     <div class="grid-2">
       <form class="card" @submit.prevent="save">
-        <div class="tabs" role="tablist" aria-label="Metin setleri">
-          <button
-            v-for="r in required" :key="r.key" type="button" role="tab" class="tab"
-            :class="{ active: r.key === tab.key }" :aria-selected="r.key === tab.key"
-            :data-testid="`tab-${r.variant}-${r.lang}`" @click="tabKey = r.key"
-          >
-            {{ setLabel(r.variant, r.lang) }}
-            <span v-if="blocksOf(r)" class="tab-flag" :title="`${blocksOf(r)} engel`">!</span>
-          </button>
-        </div>
+        <p v-if="!savedContent && !streaming" class="notice info">Metin yok. Yeniden üretin veya elle yazıp kaydedin.</p>
         <IssueList :issues="setIssues" :discount="form.discount_percent" />
 
         <div class="field">
@@ -314,7 +356,7 @@ const previewEstimate = computed(() => {
           </div>
           <textarea id="sms" v-model="current.sms_text" rows="3" :readonly="streaming" :class="{ invalid: forField('sms_text').some((i) => i.severity === 'block') }" />
           <IssueList :issues="forField('sms_text')" :discount="form.discount_percent" />
-          <p class="muted small">Sayaç <code v-pre>{{first_name}}</code> yazısını olduğu gibi sayar. Sınır kontrolü en uzun isim uzunluğuyla yapılır.</p>
+          <p class="muted small mt-1">Sayaç <code v-pre>{{first_name}}</code> yazısını olduğu gibi sayar. Sınır, en uzun isimle kontrol edilir.</p>
         </div>
 
         <div class="field">
@@ -333,37 +375,38 @@ const previewEstimate = computed(() => {
           <textarea id="body" v-model="current.email_body" rows="7" :readonly="streaming" :class="{ invalid: forField('email_body').some((i) => i.severity === 'block') }" />
           <IssueList :issues="forField('email_body')" :discount="form.discount_percent" />
           <IssueList :issues="emailIssues" :discount="form.discount_percent" />
-          <p class="muted small">Düz metin. Biçimlendirme ve HTML desteklenmez. Kişiselleştirme: <code v-pre>{{first_name}}</code></p>
+          <p class="muted small mt-1">Düz metin. HTML desteklenmez. Kişiselleştirme: <code v-pre>{{first_name}}</code></p>
         </div>
 
         <div class="field">
           <label for="discount">İndirim oranı (%)</label>
           <input
-            id="discount" v-model.number="form.discount_percent" type="number" min="0" max="100" step="1"
-            style="width: 7rem" :readonly="streaming" :placeholder="streaming ? '…' : ''" :class="{ invalid: forField('discount_percent').some((i) => i.severity === 'block') }"
+            id="discount" v-model.number="form.discount_percent" class="w-short" type="number" min="0" max="100" step="1"
+            :readonly="streaming" :placeholder="streaming ? '…' : ''" :class="{ invalid: forField('discount_percent').some((i) => i.severity === 'block') }"
           >
           <IssueList :issues="forField('discount_percent')" :discount="form.discount_percent" />
         </div>
 
-        <div class="actions">
+        <div class="actions flush">
           <button class="btn" type="submit" :disabled="!dirty || saving || streaming">
             <span v-if="saving" class="spinner" aria-hidden="true" />Düzenlemeyi kaydet
           </button>
-          <span v-if="dirty && !streaming" class="small" style="color: var(--warn)">Kaydedilmemiş değişiklik var.</span>
+          <span v-if="dirty && !streaming" class="small text-warning">Kaydedilmemiş değişiklik var.</span>
+          <span v-else-if="!streaming && !saving" class="hint">Değişiklik yok.</span>
         </div>
-        <p v-if="dirty && !streaming" class="muted small">
-          Elle kaydedilen metinde farklı yüzde ve bağlantı engel değil, uyarı olur. Uyarılar onay ekranında listelenir.
+        <p v-if="dirty && !streaming" class="muted small mt-2">
+          Elle kaydedilen metinde farklı yüzde veya bağlantı uyarı olur, engel olmaz. Uyarılar onay ekranında görünür.
         </p>
 
-        <hr style="border: 0; border-top: 1px solid var(--line); margin: 1.25rem 0">
-        <div class="field">
-          <label for="feedback">Yeniden üret (isteğe bağlı geri bildirim)</label>
+        <hr class="divider">
+        <div class="field mb-0">
+          <label for="feedback">Yeniden üret <span class="muted">(isteğe bağlı geri bildirim)</span></label>
           <textarea id="feedback" v-model="feedback" rows="2" maxlength="500" :disabled="streaming" placeholder="Örnek: Daha kısa ve daha resmi olsun." />
-          <p class="counter">{{ runes(feedback) }} / 500</p>
+          <p class="counter mt-1">{{ runes(feedback) }} / 500</p>
           <button class="btn" type="button" :disabled="streaming || saving" @click="generate(feedback.trim())">
             Yeniden üret
           </button>
-          <p v-if="dirty" class="muted small">Yeniden üretme, kaydedilmemiş düzenlemeleri siler.</p>
+          <p v-if="dirty && !streaming" class="muted small mt-2">Yeniden üretme, kaydedilmemiş düzenlemeleri siler.</p>
         </div>
       </form>
 
@@ -372,14 +415,21 @@ const previewEstimate = computed(() => {
       </div>
     </div>
 
-    <div class="actions">
-      <button class="btn" type="button" @click="go({ name: 'audience' })">Kitleye dön</button>
-      <button class="btn primary" type="button" :disabled="!canApprove" @click="go({ name: 'approve', id: campaign.id })">
-        Onay ekranına geç
-      </button>
-      <span v-if="streaming" class="small muted">İçerik üretilirken onay kapalı.</span>
-      <span v-else-if="dirty" class="small muted">Önce düzenlemeyi kaydedin.</span>
-      <span v-else-if="hasBlock" class="small muted">Engeller kalkana kadar onay kapalı.</span>
+    <div class="action-bar">
+      <div class="action-bar-in">
+        <div class="reason" :class="{ 'is-block': hasBlock && !streaming && !dirty }" aria-live="polite" data-testid="approve-why">
+          {{ approveWhy }}
+          <template v-if="hasBlock && !streaming && !dirty">
+            <button
+              v-for="r in required.filter((x) => blocksOf(x))" :key="r.key" type="button" class="link-btn"
+              @click="tabKey = r.key"
+            >{{ setLabel(r.variant, r.lang) }} ({{ blocksOf(r) }})</button>
+          </template>
+        </div>
+        <button class="btn primary" type="button" :disabled="!canApprove" @click="go({ name: 'approve', id: campaign.id })">
+          Onay ekranına geç
+        </button>
+      </div>
     </div>
   </template>
 </template>

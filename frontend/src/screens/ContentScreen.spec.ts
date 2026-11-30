@@ -413,3 +413,131 @@ describe('ContentScreen', () => {
     expect(w.text()).toContain('Kaydedilmemiş değişiklik var')
   })
 })
+
+describe('ContentScreen: next step and feedback (U3, U4, U7, U12)', () => {
+  it('names the blocks next to the approve button and jumps to the tab', async () => {
+    const review: Campaign = {
+      ...base, status: 'needs_review', content, content_source: 'llm',
+      issues: [{ variant: 'a', lang: 'en', field: 'sms_text', code: 'other_percentage', severity: 'block' }],
+    }
+    stubFetch({ 'GET /api/campaigns/7': () => json(200, review) })
+    const w = mount(ContentScreen, { props: { id: 7 } })
+    await flushPromises()
+    const why = w.get('[data-testid=approve-why]')
+    expect(why.text()).toContain('1 engel var')
+    expect(w.get('[data-testid=tab-a-tr]').classes()).toContain('active')
+    await why.get('button').trigger('click')
+    expect(w.get('[data-testid=tab-a-en]').classes()).toContain('active')
+    // The bar sits after the editor. The approve button lives inside it.
+    expect(w.get('.action-bar').text()).toContain('Onay ekranına geç')
+    w.unmount()
+  })
+
+  it('has no reason when the approval is open', async () => {
+    stubFetch({ 'GET /api/campaigns/7': () => json(200, { ...base, content, content_source: 'llm' }) })
+    const w = mount(ContentScreen, { props: { id: 7 } })
+    await flushPromises()
+    expect(w.get('[data-testid=approve-why]').text()).toBe('')
+    w.unmount()
+  })
+
+  it('says that nothing changed next to a disabled save button', async () => {
+    stubFetch({ 'GET /api/campaigns/7': () => json(200, { ...base, content, content_source: 'llm' }) })
+    const w = mount(ContentScreen, { props: { id: 7 } })
+    await flushPromises()
+    expect(w.text()).toContain('Değişiklik yok.')
+    await w.get('#sms').setValue('Başka bir metin %30')
+    expect(w.text()).not.toContain('Değişiklik yok.')
+    expect(w.text()).toContain('Kaydedilmemiş değişiklik var')
+    w.unmount()
+  })
+
+  it('shows no unsaved-edit hints while the model writes', async () => {
+    const enc = new TextEncoder()
+    const text = [['attempt', { attempt: 1 }], ['field', { attempt: 1, field: 'sms_text', text: 'Merhaba' }]]
+      .map(([e, d]) => `event: ${e}\ndata: ${JSON.stringify(d)}\n\n`).join('')
+    stubFetch({
+      'GET /api/campaigns/7': () => json(200, base),
+      'POST /api/campaigns/7/content/generate': () => new Response(
+        new ReadableStream<Uint8Array>({ start: (c) => c.enqueue(enc.encode(text)) }),
+        { status: 200, headers: { 'Content-Type': 'text/event-stream' } }),
+    })
+    const w = mount(ContentScreen, { props: { id: 7 } })
+    await flushPromises()
+    await vi.waitFor(() => expect(w.text()).toContain('İçerik üretiliyor'))
+    expect(w.text()).not.toContain('Önce düzenlemeyi kaydedin.')
+    expect(w.text()).not.toContain('kaydedilmemiş düzenlemeleri siler')
+    expect(w.text()).not.toContain('Kaydedilmemiş değişiklik var')
+    expect(w.text()).not.toContain('Değişiklik yok.')
+    w.unmount()
+  })
+
+  it('offers "Yeniden üret" inside the error of a failed generation', async () => {
+    const saved: Campaign = { ...base, content, content_source: 'llm' }
+    let n = 0
+    const { calls } = stubFetch({
+      'GET /api/campaigns/7': () => json(200, saved),
+      'POST /api/campaigns/7/content/generate': () => (++n === 1
+        ? sse([['refused', { reason: 'Uygun değil' }]])
+        : sse([['done', { campaign: { ...saved, version: 2 } }]])),
+    })
+    const w = mount(ContentScreen, { props: { id: 7 } })
+    await flushPromises()
+    expect(w.find('[role=alert] button').exists()).toBe(false)
+    await findButton(w, 'Yeniden üret')!.trigger('click')
+    await flushPromises()
+    const retry = w.get('[role=alert]').findAll('button').find((b) => b.text() === 'Yeniden üret')
+    expect(w.get('[role=alert]').text()).toContain('reddetti')
+    expect(retry).toBeDefined()
+    await retry!.trigger('click')
+    await flushPromises()
+    expect(calls.filter((c) => c.key === 'POST /api/campaigns/7/content/generate')).toHaveLength(2)
+    expect(w.find('[role=alert]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('offers no retry in the error of a failed save', async () => {
+    const saved: Campaign = { ...base, content, content_source: 'llm' }
+    stubFetch({
+      'GET /api/campaigns/7': () => json(200, saved),
+      'PUT /api/campaigns/7/content': () => json(500, { error: 'internal' }),
+    })
+    const w = mount(ContentScreen, { props: { id: 7 } })
+    await flushPromises()
+    await w.get('#sms').setValue('Başka bir metin %30')
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    expect(w.find('[role=alert]').exists()).toBe(true)
+    expect(w.get('[role=alert]').find('button').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('tells the marketer what to do in an empty editor after a failed first generation', async () => {
+    stubFetch({
+      'GET /api/campaigns/7': () => json(200, base),
+      'POST /api/campaigns/7/content/generate': () => sse([['error', { code: 'llm_timeout' }]]),
+    })
+    const w = mount(ContentScreen, { props: { id: 7 } })
+    await flushPromises()
+    await vi.waitFor(() => expect(w.text()).toContain('Metin yok. Yeniden üretin veya elle yazıp kaydedin.'))
+    expect(w.get('[role=alert]').findAll('button').map((b) => b.text())).toContain('Yeniden üret')
+    w.unmount()
+  })
+
+  it('has no way back to an empty brief (U1)', async () => {
+    stubFetch({ 'GET /api/campaigns/7': () => json(200, { ...base, content, content_source: 'llm' }) })
+    const w = mount(ContentScreen, { props: { id: 7 } })
+    await flushPromises()
+    expect(findButton(w, 'Kitleye dön')).toBeUndefined()
+    w.unmount()
+  })
+
+  it('keeps the A/B rules behind a detail', async () => {
+    stubFetch({ 'GET /api/campaigns/7': () => json(200, { ...base, content, content_source: 'llm' }) })
+    const w = mount(ContentScreen, { props: { id: 7 } })
+    await flushPromises()
+    expect(w.get('.ab-card details summary').text()).toBe('Nasıl çalışır?')
+    w.unmount()
+  })
+})
+

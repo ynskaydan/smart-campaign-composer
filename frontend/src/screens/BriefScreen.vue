@@ -20,6 +20,11 @@ let ctrl: AbortController | null = null
 
 const runes = computed(() => [...brief.value].length)
 const valid = computed(() => brief.value.trim() !== '' && runes.value <= MAX)
+// A disabled button needs a reason next to it.
+const why = computed(() => {
+  if (valid.value || loading.value) return ''
+  return runes.value > MAX ? `En fazla ${MAX} karakter yazabilirsiniz.` : 'Önce brief\'i yazın.'
+})
 
 async function submit() {
   if (!valid.value || loading.value) return
@@ -39,8 +44,10 @@ async function submit() {
   } catch (e) {
     if (e instanceof DOMException && e.name === 'AbortError') return
     if (e instanceof ApiError && e.code === 'refused') {
-      error.value = 'Model bu isteği reddetti.'
-      details.value = typeof e.body.reason === 'string' ? [e.body.reason] : []
+      // The reason of a refusal is plain text for the marketer. It stays visible.
+      error.value = typeof e.body.reason === 'string' && e.body.reason
+        ? `Model bu isteği reddetti: ${e.body.reason}`
+        : 'Model bu isteği reddetti.'
     } else if (e instanceof ApiError && e.code === 'needs_review') {
       error.value = 'Model geçerli bir kitle kuralı üretemedi. Brief\'i daha açık yazıp tekrar deneyin.'
       details.value = Array.isArray(e.body.errors) ? (e.body.errors as string[]) : []
@@ -57,8 +64,12 @@ onBeforeUnmount(stop)
 </script>
 
 <template>
-  <h1>Brief</h1>
-  <p class="muted">Kampanyanın ne olduğunu doğal dille yazın. Kitleyi sistem çıkarır.</p>
+  <div class="page-head">
+    <div>
+      <h1>Brief</h1>
+      <p class="muted">Kampanyanın ne olduğunu doğal dille yazın. Kitleyi sistem çıkarır.</p>
+    </div>
+  </div>
   <form class="card" @submit.prevent="submit">
     <div class="field">
       <div class="field-head">
@@ -72,7 +83,10 @@ onBeforeUnmount(stop)
     </div>
     <div v-if="error" class="notice block" role="alert">
       {{ error }}
-      <ul v-if="details.length"><li v-for="d in details" :key="d">{{ d }}</li></ul>
+      <details v-if="details.length" class="more">
+        <summary>Teknik ayrıntı</summary>
+        <ul><li v-for="d in details" :key="d">{{ d }}</li></ul>
+      </details>
     </div>
     <p v-if="info" class="notice info" role="status">
       Bu brief desteklenen bir kitle kuralına çevrilemedi: {{ info }}
@@ -83,6 +97,7 @@ onBeforeUnmount(stop)
       </button>
       <button v-if="loading" class="btn" type="button" @click="stop">Vazgeç</button>
       <button v-else class="btn" type="button" @click="brief = EXAMPLE">Örnek brief</button>
+      <span v-if="why" class="hint" data-testid="brief-why">{{ why }}</span>
     </div>
   </form>
 </template>

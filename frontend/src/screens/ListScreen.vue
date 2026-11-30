@@ -37,19 +37,32 @@ function open(c: CampaignListItem) {
 </script>
 
 <template>
-  <h1>Kampanyalar</h1>
-  <p class="muted">Son 50 kampanya. En yenisi üstte.</p>
-
-  <p v-if="phase === 'loading'" class="muted" role="status">Yükleniyor…</p>
-  <div v-else-if="phase === 'failed'" class="card" role="alert">
-    <p data-testid="list-error">{{ error }}</p>
-    <button type="button" class="btn" @click="load">Tekrar dene</button>
+  <div class="page-head">
+    <div>
+      <h1>Kampanyalar</h1>
+      <p class="muted">Son 50 kampanya. En yenisi üstte.</p>
+    </div>
+    <a v-if="phase === 'ready' && items.length" class="btn primary" href="#/">Yeni kampanya</a>
   </div>
-  <div v-else-if="items.length === 0" class="card" data-testid="list-empty">
-    <p>Henüz kampanya yok.</p>
+
+  <div v-if="phase === 'loading'" class="card flush" role="status" aria-busy="true" data-testid="list-loading">
+    <span class="sr-only">Yükleniyor…</span>
+    <div v-for="n in 3" :key="n" class="skeleton-row" aria-hidden="true">
+      <span class="skeleton" /><span class="skeleton" /><span class="skeleton" />
+    </div>
+  </div>
+  <div v-else-if="phase === 'failed'" class="notice block" role="alert">
+    <p data-testid="list-error">Kampanyalar yüklenemedi. {{ error }}</p>
+    <div class="actions">
+      <button type="button" class="btn" @click="load">Tekrar dene</button>
+    </div>
+  </div>
+  <div v-else-if="items.length === 0" class="card empty" data-testid="list-empty">
+    <h2>Henüz kampanya yok</h2>
+    <p>İlk kampanyanızı bir brief ile başlatın.</p>
     <a class="btn primary" href="#/">Yeni kampanya</a>
   </div>
-  <div v-else class="card">
+  <div v-else class="card flush">
     <table class="list-table">
       <thead>
         <tr>
@@ -58,13 +71,15 @@ function open(c: CampaignListItem) {
       </thead>
       <tbody>
         <tr v-for="c in items" :key="c.id" class="list-row" data-testid="list-row" @click="open(c)">
-          <td>{{ c.id }}</td>
-          <td>
+          <td class="col-id">#{{ c.id }}</td>
+          <td class="col-brief">
             <button type="button" class="list-open" @click.stop="open(c)">{{ c.brief_preview }}</button>
           </td>
-          <td>{{ campaignStatusLabel[c.status] ?? c.status }}</td>
-          <td>{{ formatIstanbul(c.created_at) }}</td>
-          <td>{{ c.scheduled_at ? formatIstanbul(c.scheduled_at) : '—' }}</td>
+          <td class="col-status">
+            <span class="pill" :class="`status-${c.status}`">{{ campaignStatusLabel[c.status] ?? c.status }}</span>
+          </td>
+          <td class="col-time" data-label="Oluşturma">{{ formatIstanbul(c.created_at) }}</td>
+          <td class="col-time" data-label="Gönderim">{{ c.scheduled_at ? formatIstanbul(c.scheduled_at) : '—' }}</td>
         </tr>
       </tbody>
     </table>

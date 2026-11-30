@@ -118,10 +118,14 @@ async function approve() {
 </script>
 
 <template>
-  <h1>Onay</h1>
-  <p class="muted">Gönderimden önce son kontrol. Onaydan sonra içerik değişmez. Yalnızca iptal edilebilir.</p>
+  <div class="page-head">
+    <div>
+      <h1>Onay</h1>
+      <p class="muted">Gönderimden önce son kontrol.</p>
+    </div>
+  </div>
 
-  <div v-if="phase === 'loading'" class="card"><span class="spinner" aria-hidden="true" />Yükleniyor…</div>
+  <div v-if="phase === 'loading'" class="card"><span class="spinner" aria-hidden="true" /> Yükleniyor…</div>
   <div v-else-if="phase === 'failed'" class="notice block" role="alert">
     {{ error }}
     <div class="actions">
@@ -134,7 +138,7 @@ async function approve() {
     <div v-if="error" class="notice" :class="tone" role="alert">
       {{ error }}
       <IssueList v-if="blocked.length" :issues="blocked" :discount="discount" show-field :show-set="true" />
-      <div v-if="stale" class="actions"><button class="btn" type="button" @click="load">Yenile</button></div>
+      <div v-if="stale" class="actions"><button class="btn sm" type="button" @click="load">Yenile</button></div>
     </div>
 
     <div class="card">
@@ -151,20 +155,27 @@ async function approve() {
         </div>
       </div>
       <p
-        v-for="(w, i) in previewWarnings" :key="i" class="notice"
-        :class="w.code === 'all_empty' ? 'block' : 'warning'" style="margin-top: .75rem"
+        v-for="(w, i) in previewWarnings" :key="i" class="notice mt-3"
+        :class="w.code === 'all_empty' ? 'block' : 'warning'"
       >{{ warningText(w) }}</p>
-      <p v-if="allEmpty && !previewWarnings.some((w) => w.code === 'all_empty')" class="notice block" role="alert" style="margin-top: .75rem">
+      <p v-if="allEmpty && !previewWarnings.some((w) => w.code === 'all_empty')" class="notice block mt-3" role="alert">
         {{ warningText({ code: 'all_empty' }) }}
       </p>
     </div>
 
     <div class="card">
-      <h2>Uyarılar</h2>
+      <h2>Uyarılar ve bilgi</h2>
       <p v-if="!issueWarnings.length && !previewWarnings.length" class="muted">Uyarı yok.</p>
       <IssueList :issues="issueWarnings" :discount="discount" show-field :show-set="true" />
       <p v-if="campaign.content_source === 'human'" class="muted small">
         İçerik elle kaydedildi. Farklı yüzde ve bağlantı denetimleri uyarı olarak gösterilir.
+      </p>
+      <p class="small mb-0" role="note" data-testid="lang-note">
+        Her alıcı kendi dilindeki metni alır. Dil kullanıcının profilinden gelir. Dil başına sayılar onaydan sonra canlı ekranda görünür.
+      </p>
+      <p v-if="campaign.ab_enabled" class="small mt-2 mb-0" role="note" data-testid="ab-note">
+        A/B açık. Alıcılar kimliklerine göre yaklaşık %50 / %50 bölünür. Bölünme tam yarı yarıya olmayabilir.
+        Varyant başına sayılar onaydan sonra canlı ekranda görünür.
       </p>
     </div>
 
@@ -174,43 +185,39 @@ async function approve() {
         <MessagePreview :content="s" :estimate="s.sms_estimate" />
       </div>
     </div>
-    <p class="notice info" role="note" data-testid="lang-note">
-      Her alıcı kendi dilindeki metni alır. Dil kullanıcının profilinden gelir. Dil başına sayılar onaydan sonra canlı ekranda görünür.
-    </p>
-    <p v-if="campaign.ab_enabled" class="notice info" role="note" data-testid="ab-note">
-      A/B açık. Alıcılar kimliklerine göre yaklaşık %50 / %50 bölünür. Bölünme tam yarı yarıya olmayabilir.
-      Varyant başına sayılar onaydan sonra canlı ekranda görünür.
-    </p>
 
     <div class="card">
-      <h2>Gönderim zamanı</h2>
+      <h2>Gönderim</h2>
       <fieldset class="send-mode">
         <legend class="sr-only">Gönderim zamanı</legend>
         <label><input v-model="sendMode" type="radio" value="now" data-testid="mode-now"> Hemen gönder</label>
         <label><input v-model="sendMode" type="radio" value="later" data-testid="mode-later"> Zamanla</label>
       </fieldset>
-      <div v-if="sendMode === 'later'" style="margin-top: .5rem">
+      <div v-if="sendMode === 'later'" class="mt-3">
         <label for="scheduled-local">Tarih ve saat ({{ SCHEDULE_ZONE_LABEL }})</label>
         <input
           id="scheduled-local" v-model="scheduledLocal" type="datetime-local" :min="minLocal"
           data-testid="scheduled-local" @focus="minLocal = istanbulInputNow()"
         >
-        <p class="muted small">
+        <p class="muted small mt-2">
           Alıcı listesi şimdi sabitlenir. Mesajlar seçilen zamanda gönderilir. İzin, gönderim anında tekrar kontrol edilir.
           En fazla 30 gün sonrası seçilebilir.
         </p>
       </div>
-    </div>
 
-    <p class="notice info" role="note" data-testid="irreversible">
-      Onaydan sonra içerik değişmez. Yalnızca kampanya iptal edilebilir.
-    </p>
-    <div class="actions">
-      <button class="btn" type="button" :disabled="busy" @click="go({ name: 'content', id: campaign.id })">İçeriğe dön</button>
-      <button class="btn primary" type="button" :disabled="!canApprove" data-testid="approve" @click="approve">
-        <span v-if="busy" class="spinner" aria-hidden="true" />
-        {{ sendMode === 'later' ? 'Zamanla ve onayla' : 'Onayla' }}: {{ fmt.format(counts.sms) }} SMS, {{ fmt.format(counts.email) }} e-posta
-      </button>
+      <p class="notice info mt-4 mb-0" role="note" data-testid="irreversible">
+        Onaydan sonra içerik değişmez. Yalnızca kampanya iptal edilebilir.
+      </p>
+      <div class="actions">
+        <button class="btn" type="button" :disabled="busy" @click="go({ name: 'content', id: campaign.id })">İçeriğe dön</button>
+        <button class="btn primary" type="button" :disabled="!canApprove" data-testid="approve" @click="approve">
+          <span v-if="busy" class="spinner" aria-hidden="true" />
+          {{ sendMode === 'later' ? 'Zamanla ve onayla' : 'Onayla' }}: {{ fmt.format(counts.sms) }} SMS, {{ fmt.format(counts.email) }} e-posta
+        </button>
+        <span v-if="needsTime" class="hint">Önce tarih ve saat seçin.</span>
+        <span v-else-if="hasBlock" class="hint">İçerikte engel var. İçeriğe dönün.</span>
+        <span v-else-if="allEmpty" class="hint">Alıcı yok.</span>
+      </div>
     </div>
   </template>
 </template>

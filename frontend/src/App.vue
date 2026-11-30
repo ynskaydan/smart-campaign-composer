@@ -13,31 +13,46 @@ import LiveScreen from '@/screens/LiveScreen.vue'
 
 const mockLLM = ref(false)
 const needsToken = ref(false)
+const main = ref<HTMLElement | null>(null)
 
 onMounted(async () => {
   setUnauthorizedHandler(() => { needsToken.value = true })
   try {
     mockLLM.value = (await api.readyz()).mock_llm
   } catch {
-    // /readyz can answer 503 with the same body. The banner is not critical.
+    // /readyz can answer 503 with the same body. The badge is not critical.
   }
 })
 
 const step = computed(() => ({ brief: 0, audience: 1, list: -1, content: 2, approve: 3, live: 4 })[route.value.name])
+const inList = computed(() => route.value.name === 'list')
+
+// The skip link must not change the hash. The hash is the route.
+function skip() { main.value?.focus() }
 </script>
 
 <template>
-  <div v-if="mockLLM" class="banner-mock" role="status">
-    MOCK LLM: Yanıtlar gerçek bir modelden gelmiyor. Test verisi üretilir.
-  </div>
-  <header class="topbar">
-    <div class="topbar-in">
+  <a class="skip-link" href="#/" @click.prevent="skip">Ana içeriğe geç</a>
+  <header class="appbar">
+    <div class="appbar-in">
       <span class="brand">Smart Campaign Composer</span>
-      <a class="navlink" href="#/campaigns" :aria-current="route.name === 'list' ? 'page' : undefined">Kampanyalar</a>
-      <StepBar :current="step" />
+      <nav class="nav" aria-label="Ana menü">
+        <a class="nav-tab" href="#/" :aria-current="inList ? undefined : 'page'">Yeni kampanya</a>
+        <a class="nav-tab" href="#/campaigns" :aria-current="inList ? 'page' : undefined">Kampanyalar</a>
+      </nav>
+      <div class="appbar-end">
+        <span
+          v-if="mockLLM" class="badge-mock" role="status"
+          title="Yanıtlar gerçek bir modelden gelmiyor. Test verisi üretilir."
+        >
+          MOCK LLM
+          <span class="sr-only">: Yanıtlar gerçek bir modelden gelmiyor. Test verisi üretilir.</span>
+        </span>
+      </div>
     </div>
   </header>
-  <main class="page">
+  <main id="main" ref="main" class="page" tabindex="-1">
+    <StepBar v-if="step >= 0" :current="step" />
     <BriefScreen v-if="route.name === 'brief'" />
     <ListScreen v-else-if="route.name === 'list'" />
     <AudienceScreen v-else-if="route.name === 'audience'" />

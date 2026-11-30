@@ -83,6 +83,31 @@ describe('ListScreen', () => {
     w.unmount()
   })
 
+  it('shows a status pill with one class per status', async () => {
+    stubFetch({
+      'GET /api/campaigns': () => json(200, { campaigns: [row(4, 'approved'), row(3, 'draft'), row(2, 'needs_review'), row(1, 'cancelled')] }),
+    })
+    const w = mount(ListScreen)
+    await flushPromises()
+    expect(w.findAll('.pill').map((p) => p.classes().find((c) => c.startsWith('status-')))).toEqual([
+      'status-approved', 'status-draft', 'status-needs_review', 'status-cancelled',
+    ])
+    // With rows, the page head offers the next step.
+    expect(w.get('.page-head a.btn.primary').attributes('href')).toBe('#/')
+    w.unmount()
+  })
+
+  it('shows skeleton rows while it loads, and a button in the empty state', async () => {
+    stubFetch({ 'GET /api/campaigns': () => json(200, { campaigns: [] }) })
+    const w = mount(ListScreen)
+    expect(w.get('[data-testid=list-loading]').attributes('aria-busy')).toBe('true')
+    expect(w.findAll('.skeleton-row')).toHaveLength(3)
+    await flushPromises()
+    expect(w.find('[data-testid=list-loading]').exists()).toBe(false)
+    expect(w.get('[data-testid=list-empty] a.btn.primary').text()).toBe('Yeni kampanya')
+    w.unmount()
+  })
+
   it('shows the brief as text, not as markup', async () => {
     stubFetch({ 'GET /api/campaigns': () => json(200, { campaigns: [{ ...row(1, 'draft'), brief_preview: '<img src=x onerror=alert(1)>' }] }) })
     const w = mount(ListScreen)
