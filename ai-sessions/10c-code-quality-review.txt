@@ -358,13 +358,13 @@
       70  }
   ⎿  PostToolUse:Edit hook reported a problem
      ["$CLAUDE_PROJECT_DIR"/.claude/hooks/go-check.sh]: go vet failed in 
-     /Users/ynskaydan/Desktop/workspace/smart-campaign-composer/backend/internal
+     [redacted local path]/smart-campaign-composer/backend/internal
      /delivery:
      # github.com/ynskaydan/smart-campaign-composer/backend/internal/delivery
      # [github.com/ynskaydan/smart-campaign-composer/backend/internal/delivery]
      vet: ./audience_unit_test.go:67:23: undefined: context
 
-⏺ Update(~/Desktop/workspace/smart-campaign-composer/backend/internal/delivery/a
+⏺ Update(~[redacted local path]/smart-campaign-composer/backend/internal/delivery/a
         udience_unit_test.go)
   ⎿  Added 1 line
       1  package delivery

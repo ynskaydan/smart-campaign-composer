@@ -744,13 +744,13 @@
 
 ✻ Sautéed for 36m 22s · done 11:10 PM
 
-⏺ Background command "cd /Users/ynskaydan/Desktop/workspace/smart-campaign-compo
+⏺ Background command "cd [redacted local path]/smart-campaign-compo
   ser/../smart-campaign-composer 2>/dev/null; cd
-  /private/tmp/claude-501/-Users-ynskaydan-Desktop-workspace-smart-campaign-comp
+  /private/tmp/claude-501/[redacted: local path]-smart-campaign-comp
   oser/dc218262-00c7-4c7c-a5d7-6742e7518c35/scratchpad/noenv && docker compose
   -p scc-noenv down -v >/dev/null 2>&1; cd
-  /Users/ynskaydan/Desktop/workspace/smart-campaign-composer &&
-  S=/private/tmp/claude-501/-Users-ynskaydan-Desktop-workspace-smart-campaign-co
+  [redacted local path]/smart-campaign-composer &&
+  S=/private/tmp/claude-501/[redacted: local path]-smart-campaign-co
   mposer/dc218262-00c7-4c7c-a5d7-6742e7518c35/scratchpad && (for t in test lint
   test-race generate migrate vuln secrets audit measure down; do echo "=== make
   $t"; make $t > $S/make-$t.log 2>&1; echo "exit $?"; tail -4 $S/make-$t.log;
@@ -769,8 +769,7 @@
 
 ※ recap: Goal: rewrite README and sweep DECISIONS "planned" lines. README and DECISIONS edits are done, and mock triggers and health endpoints are verified. The make command run is still going. Next, I read its results, then fill the LLM latency from your `make test-api` output. (turn off recaps in /config)
 
-⏺ Background command "S=/private/tmp/claude-501/-Users-ynskaydan-Desktop-workspa
-  ce-smart-campaign-composer/dc218262-00c7-4c7c-a5d7-6742e7518c35/scratchpad;
+⏺ Background command "S=[redacted local path]-smart-campaign-composer/dc218262-00c7-4c7c-a5d7-6742e7518c35/scratchpad;
   until grep -q "=== make down" $S/make-all.log && [ $(grep -c '^exit'
   $S/make-all.log) -ge 10 ]; do sleep 10; done; cut -c1-200 $S/make-all.log"
   completed (exit code 0)

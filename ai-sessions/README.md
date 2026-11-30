@@ -297,7 +297,7 @@ create. Lesson: one session per working tree, or a separate worktree and try to 
 I asked for a requirements audit. Report only, no fixes. The rule for
 evidence: a command or test run in this session, or a file:line. Docs are not
 evidence. The checklist was case.md plus the mail items that are not in the
-repo. The output is docs/requirements-audit.md.
+repo. The output is docs/requirements-audit-1.md.
 
 How it went:
 - **A separate stack.** My own stack held ports 8080, 5173 and 8082. Claude
@@ -384,7 +384,7 @@ DECISIONS.md. Plan mode, docs only.
 My decisions:
 - I ran make test-api with my own key and gave Claude the output. Claude
   did not get the key.
-- Claude must not edit docs/requirements-audit.md. It is a dated record.
+- Claude must not edit docs/requirements-audit-1.md. It is a dated record.
 - make test-race stays manual. The README says so. No CI change.
 - I added the cold start text and asked to name GO-2026-6975 in the
   known limitations.

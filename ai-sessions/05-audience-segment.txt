@@ -3912,7 +3912,7 @@ ME PLAN first
   the docs.
 
 ⏺ Bash(cd [redacted: local path]/smart-campaign-composer &&
-      M=[redacted: local path].claude/projects/-Users-ynskaydan-Desktop-workspace-sma
+      M=[redacted: local path].claude/projects/[redacted: local path]-sma
       rt-campaign-composer/…)
   ⎿  - [Simple tasks on main](simple-tasks-on-main.md) — doc/draft work goe
      s on main, no worktree

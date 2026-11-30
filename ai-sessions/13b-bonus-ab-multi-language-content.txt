@@ -151,7 +151,7 @@
   only from the guarded transaction. The DB-level protection is optional.
 
   2. [redacted: local path]/backend/internal
-  /campaign/campaign.go (EditContent) and [redacted: local path]/Desktop/workspace/sma
+  /campaign/campaign.go (EditContent) and [redacted: local path]/sma
   rt-campaign-composer/backend/internal/httpapi/campaigns.go (editContent)
      - The handler rejects `sets == null`, but `sets: []` passes.
   `checkEditSets` accepts an empty list. `save` then deletes all sets, stores
@@ -194,7 +194,7 @@
   kend/internal/delivery/rows.go`)
     - `variantExpr` is a constant. Only `$1` and `$3` are values.
     - Args order is campaignID, start, abEnabled, then the segment args.
-    - The only `segment.Compile` caller (`[redacted: local path]/Desktop/workspace/sma
+    - The only `segment.Compile` caller (`[redacted: local path]sma
   rt-campaign-composer/backend/internal/campaign/approve.go`, line 127) uses
   `delivery.RowsFirstArg` (4), so numbering is consistent.
     - `$1::bigint` is used consistently.

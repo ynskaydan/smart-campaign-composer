@@ -142,7 +142,7 @@
 › Message from general-purpose
   ## Invariant test coverage: smart-campaign-composer
 
-  Repo root: `/Users/ynskaydan/Desktop/workspace/smart-campaign-composer`. Paths
+  Repo root: `[redacted local path]/smart-campaign-composer`. Paths
   in the table are relative to it. `I/` = `backend/tests/integration/`. `B/` =
   `backend/internal/`. Q = `backend/db/queries/`.
 

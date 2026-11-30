@@ -1043,7 +1043,7 @@
   for a fair number. · summary
 
   Did not run 1 call (ctrl+o to expand)
-  ⎿  $ SP=/private/tmp/claude-501/-Users-ynskaydan-Desktop-workspace-smart-campaign-composer/499fbde2-d70e-42a1-b8f0-b195a0981776/scratchpad; docker compose --profile test down -v --rmi all >/dev/null 2>&1; docker image prune -af >/dev/null 2>&1; docker builder prune -af >/dev/null 2>&1; echo "images=$(…
+  ⎿  $ SP=/private/tmp/claude-501/[redacted: local path]-smart-campaign-composer/499fbde2-d70e-42a1-b8f0-b195a0981776/scratchpad; docker compose --profile test down -v --rmi all >/dev/null 2>&1; docker image prune -af >/dev/null 2>&1; docker builder prune -af >/dev/null 2>&1; echo "images=$(…
   ⎿  Blocked by auto mode
      │ Auto mode: [Destructive or Unwanted Actions]
 
