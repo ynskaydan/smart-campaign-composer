@@ -1,6 +1,6 @@
  ▐▛███▛█   Claude Code v2.1.332
 ▝▜██████▀  Sonnet 5.5 · Claude Team
- ▝▝   ▝▝   ~/Desktop/workspace/smart-campaign-composer
+ ▝▝   ▝▝   ~[redacted local path]
 
 ⚠ Your login expires in 3 days · run /login to renew
 

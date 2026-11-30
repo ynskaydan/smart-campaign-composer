@@ -40,7 +40,7 @@ How it went:
   ownership change.
 
 
-## 02-structure-and-claude-md.txt
+## 02-claude-md-and-structure.txt
 
 I set up the context and guardrails for the agent before any code.
 

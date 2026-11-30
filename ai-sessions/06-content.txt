@@ -1,6 +1,6 @@
 ▗ ▗   ▖ ▖  Claude Code v2.1.332
            Opus 5.5 · Claude Team
- ▘▘   ▝▝   ~/Desktop/workspace/smart-campaign-composer
+ ▘▘   ▝▝   ~[redacted local path]
 
 
 ❯ /model                                                                        
@@ -4227,8 +4227,8 @@
 ✻ Cooked for 2m 31s · done 1:25 AM
 
 › Message from security-reviewer
-  Review: `git diff HEAD` on `feat/content-step`. Files: `[redacted: local path]Deskt
-  op/workspace/smart-campaign-composer/backend/internal/content/validate.go`,
+  Review: `git diff HEAD` on `feat/content-step`. Files: `[redacted: local path]
+  /smart-campaign-composer/backend/internal/content/validate.go`,
   `validate_test.go` and `DECISIONS.md` (D-05). I traced the regexes by hand. I
   did not run tests or builds.
 

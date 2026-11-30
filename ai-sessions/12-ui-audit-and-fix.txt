@@ -1,6 +1,6 @@
  ▐▛███▛█   Claude Code v2.1.332
 ▝▜██████▀  Sonnet 5.5 · Claude Team
- ▝▝   ▝▝   ~/Desktop/workspace/smart-campaign-composer
+ ▝▝   ▝▝   ~[redacted local path]
 
 ⚠ Your login expires in 3 days · run /login to renew
 
@@ -143,7 +143,7 @@
   count mismatch, the token dialog, the dashboard during a 429 pause, and the
   cancel flow.
 
-  Screenshots are in ~/Desktop/scc-ux-shots/. The A- files are the normal flow,
+  Screenshots are in ~[redacted local path]/scc-ux-shots/. The A- files are the normal flow,
   B- is needs_review, and M- is the 390 px run.
 
   result: 9 clarity problems found across 22 screenshots of the mock-LLM flow
@@ -275,7 +275,7 @@
   running on the diff. I commit only after its report shows no BLOCK finding. I
   will show you the report first.
 
-  The new screenshots are in ~/Desktop/scc-ux-shots-after/.
+  The new screenshots are in ~[redacted local path]scc-ux-shots-after/.
 
 ✻ Worked for 9s · done 11:35 PM
 
@@ -384,7 +384,7 @@
   - The commit has no Claude attribution line, per your memory rule.
   - I left ai-sessions/README.md, ai-sessions/11-readme-and-docs.txt and
     cold-up.log out of the commit. I did not change them.
-  - The new screenshots are in ~/Desktop/scc-ux-shots-after/. The stack I
+  - The new screenshots are in ~[redacted local path]scc-ux-shots-after/. The stack I
     started for the Playwright run is stopped.
 
   result: Fixes for problems 1–6 and 8 are committed as 2152d09. The Playwright
@@ -393,7 +393,7 @@
 
 ✻ Crunched for 10m 34s · done 11:38 PM
 
-※ recap: We reviewed the campaign UI flow for clarity problems, and I fixed seven of the nine and committed them as 2152d09 after tests, lint and the reviewer passed. Next, you decide whether to push or review the after-screenshots in ~/Desktop/scc-ux-shots-after. (turn off recaps in /config)
+※ recap: We reviewed the campaign UI flow for clarity problems, and I fixed seven of the nine and committed them as 2152d09 after tests, lint and the reviewer passed. Next, you decide whether to push or review the after-screenshots in ~[redacted local path]scc-ux-shots-after. (turn off recaps in /config)
 ❯ i changed my mind 7 and 9 can be easily solved                                
 
 ⏺ I read the CSS and the preview component first. I will plan the fixes for 7
@@ -523,7 +523,7 @@
   - Defect found by a test: my first StepBar change printed "1.Brief" without a
     space, because Vue removed it. I fixed that.
   - Screenshots: I checked these in the browser with the mock LLM. They are in
-    ~/Desktop/scc-ux-shots-7-9/.
+    ~[redacted local path]scc-ux-shots-7-9/.
 
   Reviewer notes (all NOTE level):
   - The preview is first on screen at narrow width but last in tab order. This

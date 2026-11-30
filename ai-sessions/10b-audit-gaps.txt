@@ -1,6 +1,6 @@
 ▗ ▗   ▖ ▖  Claude Code v2.1.332
            Sonnet 5.5 · Claude Team
- ▘▘   ▝▝   ~/Desktop/workspace/smart-campaign-composer
+ ▘▘   ▝▝   ~[redacted local path]
 
 ⚠ Your login expires in 3 days · run /login to renew
 
@@ -242,8 +242,7 @@
       39    discount := 0
       40    for _, n := range content.BriefPercents(brief) {
   ⎿  PostToolUse:Edit hook reported a problem
-     ["$CLAUDE_PROJECT_DIR"/.claude/hooks/go-check.sh]: go vet failed in /Users/
-     ynskaydan/Desktop/workspace/smart-campaign-composer/backend/internal/llm:
+     ["$CLAUDE_PROJECT_DIR"/.claude/hooks/go-check.sh]: go vet failed in [redacted local path]/smart-campaign-composer/backend/internal/llm:
      # github.com/ynskaydan/smart-campaign-composer/backend/internal/llm
      # [github.com/ynskaydan/smart-campaign-composer/backend/internal/llm]
      vet: ./mock_content.go:36:2: declared and not used: needsReview

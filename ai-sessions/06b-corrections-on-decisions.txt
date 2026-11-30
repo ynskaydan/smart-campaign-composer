@@ -1,6 +1,6 @@
 ▗ ▗   ▖ ▖  Claude Code v2.1.332
            Opus 5.5 · Claude Team
- ▘▘   ▝▝   ~/Desktop/workspace/smart-campaign-composer
+ ▘▘   ▝▝   ~[redacted local path]
 
 
 ❯ /plan Docs-only commit. No code changes. Follow the doc standard in CLAUDE.md 

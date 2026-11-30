@@ -1,6 +1,6 @@
 ▗ ▗   ▖ ▖  Claude Code v2.1.332
            Sonnet 5.5 · Claude Team
- ▘▘   ▝▝   ~/Desktop/workspace/smart-campaign-composer/ai-sessions
+ ▘▘   ▝▝   ~[redacted local path]/ai-sessions
 
 ⚠ Your login expires in 3 days · run /login to renew
 
@@ -294,7 +294,7 @@
 
   Ran 2 shell commands (ctrl+o to expand)
 
-⏺ Update(~/Desktop/workspace/smart-campaign-composer/backend/cmd/seed/main.go)
+⏺ Update(~[redacted local path]/backend/cmd/seed/main.go)
   ⎿  Removed 1 line
       32 
       33    var ds Dataset
@@ -341,7 +341,7 @@
 
 ⏺ Race tests pass. The BSD sed failed, so the lint fix did not apply. I use Edit
   instead.
-⏺ Update(~/Desktop/workspace/smart-campaign-composer/backend/internal/delivery/a
+⏺ Update(~[redacted local path]/backend/internal/delivery/a
         udience_unit_test.go)
   ⎿  Added 1 line, removed 1 line
       64    if !errors.Is(err, ErrUnknownChannel) || !strings.Contains(er

@@ -1,6 +1,6 @@
  ▐▛███▛█   Claude Code v2.1.332
 ▝▜██████▀  Opus 5.5 · Claude Team
- ▝▝   ▝▝   ~/Desktop/workspace/smart-campaign-composer
+ ▝▝   ▝▝   ~[redacted local path]
 
 
 ❯ work only on branch docs/api-verified. another session is working on          
