@@ -59,6 +59,7 @@ func NewRouter(d Deps) http.Handler {
 	api.HandleFunc("POST /api/segments/generate", s.generateSegment)
 	api.HandleFunc("POST /api/segments/preview", s.previewSegment)
 	api.HandleFunc("POST /api/campaigns", s.createCampaign)
+	api.HandleFunc("GET /api/campaigns", s.listCampaigns)
 	api.HandleFunc("GET /api/campaigns/{id}", s.getCampaign)
 	api.HandleFunc("POST /api/campaigns/{id}/content/generate", s.generateContent)
 	api.HandleFunc("PUT /api/campaigns/{id}/content", s.editContent)

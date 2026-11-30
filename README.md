@@ -108,6 +108,7 @@ The compose service `mockprovider` plays the SMS and email provider (D-07). It h
 - Seeded faults (D-09): `503`, `429` with `Retry-After`, delays, and lost responses (the message is stored, the answer is dropped). The same seed gives the same faults.
 - Env (compose defaults in brackets): `MOCK_SEED` (1), `MOCK_RATE_5XX` (0.05), `MOCK_RATE_429` (0.002), `MOCK_RATE_LOST` (0.01), `MOCK_DELAY_MIN` (50ms), `MOCK_DELAY_MAX` (300ms), `MOCK_RETRY_AFTER` (1s). Set them in your shell before `docker compose up`.
 - Proof of no double send: `docker compose exec mockprovider wget -qO- localhost:8081/v1/stats`. `unique_keys` must equal the number of `sent` rows. `replays` counts retries that the key stopped.
+- Campaign list: `GET /api/campaigns` (bearer token). The latest 50, newest first: `id`, `brief_preview` (120 characters), `status`, `created_at`, `scheduled_at` (approval time, null before approval). No filter, no search, no paging.
 - Live dashboard data: `GET /api/campaigns/{id}/stream` (server-sent events, bearer token). The frontend reads it with `fetch` and reconnects by hand.
 
 ## Measured performance

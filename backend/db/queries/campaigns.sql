@@ -3,6 +3,15 @@ INSERT INTO campaigns (brief, segment_rule)
 VALUES ($1, $2)
 RETURNING *;
 
+-- ListCampaigns returns the latest 50, newest first. id is an identity column, so id DESC is the creation order.
+-- scheduled_at comes from the approval row. It is NULL until approval.
+-- name: ListCampaigns :many
+SELECT c.id, left(c.brief, 120)::text AS brief_preview, c.status, c.created_at, a.scheduled_at
+FROM campaigns c
+LEFT JOIN approvals a ON a.campaign_id = c.id
+ORDER BY c.id DESC
+LIMIT 50;
+
 -- name: GetCampaign :one
 SELECT * FROM campaigns WHERE id = $1;
 

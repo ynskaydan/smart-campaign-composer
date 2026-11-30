@@ -228,6 +228,50 @@ func (q *Queries) ListCampaignContents(ctx context.Context, campaignID int64) ([
 	return items, nil
 }
 
+const listCampaigns = `-- name: ListCampaigns :many
+SELECT c.id, left(c.brief, 120)::text AS brief_preview, c.status, c.created_at, a.scheduled_at
+FROM campaigns c
+LEFT JOIN approvals a ON a.campaign_id = c.id
+ORDER BY c.id DESC
+LIMIT 50
+`
+
+type ListCampaignsRow struct {
+	ID           int64
+	BriefPreview string
+	Status       string
+	CreatedAt    pgtype.Timestamptz
+	ScheduledAt  pgtype.Timestamptz
+}
+
+// ListCampaigns returns the latest 50, newest first. id is an identity column, so id DESC is the creation order.
+// scheduled_at comes from the approval row. It is NULL until approval.
+func (q *Queries) ListCampaigns(ctx context.Context) ([]ListCampaignsRow, error) {
+	rows, err := q.db.Query(ctx, listCampaigns)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListCampaignsRow
+	for rows.Next() {
+		var i ListCampaignsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.BriefPreview,
+			&i.Status,
+			&i.CreatedAt,
+			&i.ScheduledAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockCampaign = `-- name: LockCampaign :one
 SELECT id, brief, status, version, segment_rule, discount_percent, created_at, updated_at, content_source, ab_enabled FROM campaigns WHERE id = $1 FOR UPDATE
 `

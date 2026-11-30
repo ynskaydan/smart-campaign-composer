@@ -20,6 +20,7 @@ import (
 // Campaigns is the campaign service that the handlers need. The consumer defines it (D-11).
 type Campaigns interface {
 	Create(ctx context.Context, brief string, r segment.Rule) (campaign.View, error)
+	List(ctx context.Context) ([]campaign.ListItem, error)
 	Get(ctx context.Context, id int64) (campaign.View, error)
 	CheckEditable(ctx context.Context, id int64, version int32) error
 	GenerateContent(ctx context.Context, id int64, version int32, feedback string, emit func(content.Event)) (campaign.View, error)
@@ -72,6 +73,16 @@ func (s *server) createCampaign(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeJSON(w, http.StatusCreated, v)
 	}
+}
+
+// GET /api/campaigns. The latest 50, newest first. No filter and no paging.
+func (s *server) listCampaigns(w http.ResponseWriter, r *http.Request) {
+	items, err := s.Campaigns.List(r.Context())
+	if err != nil {
+		internalError(w, "list campaigns", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"campaigns": items})
 }
 
 // GET /api/campaigns/{id}. Issues are computed in the mode of content_source (D-05).

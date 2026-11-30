@@ -6,6 +6,8 @@ describe('parseHash', () => {
     ['', { name: 'brief' }],
     ['#/', { name: 'brief' }],
     ['#/audience', { name: 'audience' }],
+    ['#/campaigns', { name: 'list' }],
+    ['#/campaigns/', { name: 'list' }],
     ['#/c/12', { name: 'content', id: 12 }],
     ['#/c/12/', { name: 'content', id: 12 }],
     ['#/c/12/approve', { name: 'approve', id: 12 }],
@@ -18,7 +20,7 @@ describe('parseHash', () => {
     it(`parses "${hash}"`, () => expect(parseHash(hash)).toEqual(want))
   }
   it('round-trips', () => {
-    for (const r of [{ name: 'content', id: 3 }, { name: 'approve', id: 3 }, { name: 'live', id: 3 }] as const) {
+    for (const r of [{ name: 'list' }, { name: 'content', id: 3 }, { name: 'approve', id: 3 }, { name: 'live', id: 3 }] as const) {
       expect(parseHash(hashFor(r))).toEqual(r)
     }
   })

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { api, ApiError } from '@/api/client'
 import { errorText } from '@/lib/messages'
 import { go } from '@/lib/route'
@@ -10,6 +10,8 @@ const EXAMPLE = 'Son 30 günde sepetine ürün ekleyip alışveriş yapmayan İs
 
 const draft = useDraft()
 const brief = ref(draft.brief)
+// An unsent brief survives a reload. With a rule in the draft, the brief and the rule must stay a pair: only start() changes it.
+watch(brief, (b) => { if (draft.rule === null) draft.brief = b })
 const loading = ref(false)
 const error = ref('')
 const details = ref<string[]>([])

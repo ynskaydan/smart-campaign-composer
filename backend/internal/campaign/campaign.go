@@ -125,6 +125,33 @@ func (s *Service) Create(ctx context.Context, brief string, rule segment.Rule) (
 	return s.view(ctx, row, nil)
 }
 
+// ListItem is one row of the campaign list. BriefPreview holds the first 120 characters of the brief.
+type ListItem struct {
+	ID           int64      `json:"id"`
+	BriefPreview string     `json:"brief_preview"`
+	Status       string     `json:"status"`
+	CreatedAt    time.Time  `json:"created_at"`
+	ScheduledAt  *time.Time `json:"scheduled_at"`
+}
+
+// List returns the latest 50 campaigns, newest first. The result is never nil.
+func (s *Service) List(ctx context.Context) ([]ListItem, error) {
+	rows, err := store.New(s.DB).ListCampaigns(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("campaign: list: %w", err)
+	}
+	out := make([]ListItem, 0, len(rows))
+	for _, r := range rows {
+		it := ListItem{ID: r.ID, BriefPreview: r.BriefPreview, Status: r.Status, CreatedAt: r.CreatedAt.Time.UTC()}
+		if r.ScheduledAt.Valid {
+			t := r.ScheduledAt.Time.UTC()
+			it.ScheduledAt = &t
+		}
+		out = append(out, it)
+	}
+	return out, nil
+}
+
 // Get reads a campaign and validates its content.
 func (s *Service) Get(ctx context.Context, id int64) (View, error) {
 	row, err := s.load(ctx, id)

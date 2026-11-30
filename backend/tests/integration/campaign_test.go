@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
@@ -454,5 +455,75 @@ func TestCampaignDiscountCheckConstraint(t *testing.T) {
 	_, err := tx.Exec(context.Background(), `UPDATE campaigns SET discount_percent = -1 WHERE id = $1`, v.ID)
 	if err == nil || !strings.Contains(err.Error(), "campaigns_discount_range") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// The list shows the latest 50, newest first, with a 120 character brief preview and the approval time.
+func TestCampaignListLatest50NewestFirst(t *testing.T) {
+	tx := beginTx(t)
+	ctx := context.Background()
+	s := service(tx, &scripted{})
+	var ids []int64
+	for i := 0; i < 55; i++ {
+		ids = append(ids, create(t, s).ID)
+	}
+	got, err := s.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 50 {
+		t.Fatalf("len = %d, want 50", len(got))
+	}
+	for i, it := range got {
+		if want := ids[len(ids)-1-i]; it.ID != want {
+			t.Fatalf("row %d: id %d, want %d", i, it.ID, want)
+		}
+		if it.Status != campaign.StatusDraft || it.ScheduledAt != nil {
+			t.Fatalf("row %d: %+v", i, it)
+		}
+	}
+}
+
+func TestCampaignListBriefPreviewCutsRunes(t *testing.T) {
+	tx := beginTx(t)
+	s := service(tx, &scripted{})
+	long := strings.Repeat("ş", 200)
+	if _, err := s.Create(context.Background(), long, konyaRule()); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.List(context.Background())
+	if err != nil || len(got) == 0 {
+		t.Fatalf("%v %v", got, err)
+	}
+	if n := utf8.RuneCountInString(got[0].BriefPreview); n != 120 {
+		t.Fatalf("preview runes = %d, want 120", n)
+	}
+}
+
+func TestCampaignListScheduledAtOnlyAfterApproval(t *testing.T) {
+	tx := beginTx(t)
+	ctx := context.Background()
+	newUser(t, tx, "Ayşe", "konya") // approval needs one recipient
+	s := service(tx, &scripted{})
+	draft := create(t, s)
+	other := draftWithContent(t, s)
+	res, err := s.Approve(ctx, other.ID, other.Version, audience(t, tx), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	by := map[int64]campaign.ListItem{}
+	for _, it := range got {
+		by[it.ID] = it
+	}
+	if by[draft.ID].ScheduledAt != nil || by[draft.ID].Status != campaign.StatusDraft {
+		t.Fatalf("draft row = %+v", by[draft.ID])
+	}
+	a := by[res.Campaign.ID]
+	if a.Status != campaign.StatusApproved || a.ScheduledAt == nil {
+		t.Fatalf("approved row = %+v", a)
 	}
 }

@@ -22,6 +22,7 @@ func TestAuthTable(t *testing.T) {
 		{name: "prefix of token", method: "POST", path: "/api/segments/preview", header: "Bearer to", wantStatus: http.StatusUnauthorized},
 		{name: "token with suffix", method: "POST", path: "/api/segments/preview", header: "Bearer tok2", wantStatus: http.StatusUnauthorized},
 		{name: "generate needs a token too", method: "POST", path: "/api/segments/generate", wantStatus: http.StatusUnauthorized},
+		{name: "list needs a token", method: "GET", path: "/api/campaigns", wantStatus: http.StatusUnauthorized},
 		{name: "unknown api path without token", method: "GET", path: "/api/nothing", wantStatus: http.StatusUnauthorized},
 		{name: "right token", method: "POST", path: "/api/segments/preview", header: "Bearer tok", passes: true},
 		{name: "scheme is case-insensitive", method: "POST", path: "/api/segments/preview", header: "bearer tok", passes: true},

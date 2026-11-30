@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { api } from '@/api/client'
 import type { Predicate, Preview, Rule } from '@/api/types'
 import { errorText, ruleErrors, warningText } from '@/lib/messages'
@@ -22,8 +22,10 @@ const fmt = new Intl.NumberFormat('tr-TR')
 
 // Without a draft there is nothing to show. Go back to the brief.
 const rule = ref<Rule>(draft.rule ? structuredClone(JSON.parse(JSON.stringify(draft.rule))) : { predicates: [] })
-const preview = ref<Preview | null>(null)
+const preview = ref<Preview | null>(draft.preview)
 const ruleText = ref(draft.ruleText)
+// The marketer edits survive a reload. The preview that comes from the draft is old until refresh() ends.
+watch(rule, (r) => { draft.rule = structuredClone(JSON.parse(JSON.stringify(r))) }, { deep: true })
 const stale = ref(false)
 const loading = ref(false)
 const creating = ref(false)
@@ -46,6 +48,7 @@ async function refresh() {
   try {
     const p = await api.previewSegment(rule.value, ctrl.signal)
     preview.value = p
+    draft.preview = p
     ruleText.value = p.rule_text
     stale.value = false
   } catch (e) {
@@ -79,7 +82,7 @@ async function next() {
   details.value = []
   try {
     const c = await api.createCampaign(draft.brief, rule.value)
-    draft.preview = preview.value
+    draft.clear() // the campaign row holds the state now
     go({ name: 'content', id: c.id })
   } catch (e) {
     error.value = errorText(e)

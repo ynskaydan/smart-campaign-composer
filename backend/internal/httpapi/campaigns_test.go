@@ -23,6 +23,7 @@ type fakeCampaigns struct {
 	cancel   func(ctx context.Context, id int64, version int32) (campaign.View, error)
 	create   func(ctx context.Context, brief string, r segment.Rule) (campaign.View, error)
 	get      func(ctx context.Context, id int64) (campaign.View, error)
+	list     func(ctx context.Context) ([]campaign.ListItem, error)
 	check    func(ctx context.Context, id int64, version int32) error
 	generate func(ctx context.Context, id int64, version int32, feedback string, emit func(content.Event)) (campaign.View, error)
 	edit     func(ctx context.Context, id int64, version int32, e campaign.Edit) (campaign.View, error)
@@ -31,6 +32,9 @@ type fakeCampaigns struct {
 
 func (f *fakeCampaigns) Create(ctx context.Context, brief string, r segment.Rule) (campaign.View, error) {
 	return f.create(ctx, brief, r)
+}
+func (f *fakeCampaigns) List(ctx context.Context) ([]campaign.ListItem, error) {
+	return f.list(ctx)
 }
 func (f *fakeCampaigns) Get(ctx context.Context, id int64) (campaign.View, error) {
 	return f.get(ctx, id)
@@ -135,6 +139,43 @@ func TestCreateCampaign(t *testing.T) {
 		if rec, _ := do(t, d, "POST", "/api/campaigns", body); rec.Code != 400 {
 			t.Errorf("%s: code %d", body, rec.Code)
 		}
+	}
+}
+
+func TestListCampaigns(t *testing.T) {
+	at := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	items := []campaign.ListItem{
+		{ID: 2, BriefPreview: "b", Status: campaign.StatusApproved, CreatedAt: at, ScheduledAt: &at},
+		{ID: 1, BriefPreview: "a", Status: campaign.StatusDraft, CreatedAt: at},
+	}
+	f := &fakeCampaigns{list: func(context.Context) ([]campaign.ListItem, error) { return items, nil }}
+	rec, out := do(t, campaignDeps(f), "GET", "/api/campaigns", "")
+	if rec.Code != 200 {
+		t.Fatalf("code %d", rec.Code)
+	}
+	rows := out["campaigns"].([]any)
+	first, second := rows[0].(map[string]any), rows[1].(map[string]any)
+	if len(rows) != 2 || first["id"] != float64(2) || first["status"] != "approved" || first["scheduled_at"] != "2026-12-01T09:00:00Z" {
+		t.Fatalf("rows = %v", rows)
+	}
+	if second["scheduled_at"] != nil || second["brief_preview"] != "a" {
+		t.Fatalf("draft row = %v", second)
+	}
+}
+
+func TestListCampaignsEmptyIsArray(t *testing.T) {
+	f := &fakeCampaigns{list: func(context.Context) ([]campaign.ListItem, error) { return []campaign.ListItem{}, nil }}
+	rec, _ := do(t, campaignDeps(f), "GET", "/api/campaigns", "")
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"campaigns":[]`) {
+		t.Fatalf("%d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestListCampaignsError(t *testing.T) {
+	f := &fakeCampaigns{list: func(context.Context) ([]campaign.ListItem, error) { return nil, errors.New("db down secret") }}
+	rec, _ := do(t, campaignDeps(f), "GET", "/api/campaigns", "")
+	if rec.Code != 500 || strings.Contains(rec.Body.String(), "secret") {
+		t.Fatalf("%d %s", rec.Code, rec.Body.String())
 	}
 }
 

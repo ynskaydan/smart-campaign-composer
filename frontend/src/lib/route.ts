@@ -4,6 +4,7 @@ import { ref, readonly } from 'vue'
 export type Route =
   | { name: 'brief' }
   | { name: 'audience' }
+  | { name: 'list' }
   | { name: 'content'; id: number }
   | { name: 'approve'; id: number }
   | { name: 'live'; id: number }
@@ -11,6 +12,7 @@ export type Route =
 export function parseHash(hash: string): Route {
   const path = hash.replace(/^#/, '').replace(/\/+$/, '')
   if (path === '/audience') return { name: 'audience' }
+  if (path === '/campaigns') return { name: 'list' }
   const m = /^\/c\/(\d+)(?:\/(approve|live))?$/.exec(path)
   if (m?.[1]) {
     const id = Number(m[1])
@@ -27,6 +29,7 @@ export function hashFor(r: Route): string {
   switch (r.name) {
     case 'brief': return '#/'
     case 'audience': return '#/audience'
+    case 'list': return '#/campaigns'
     case 'content': return `#/c/${r.id}`
     case 'approve': return `#/c/${r.id}/approve`
     case 'live': return `#/c/${r.id}/live`

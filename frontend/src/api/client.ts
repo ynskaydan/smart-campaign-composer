@@ -1,5 +1,5 @@
 import type {
-  ApproveResult, Campaign, ContentEvent, Counts, GeneratedRule, Preview, Rule, SetTexts,
+  ApproveResult, Campaign, CampaignListItem, ContentEvent, Counts, GeneratedRule, Preview, Rule, SetTexts,
 } from './types'
 import { readEvents } from './sse'
 
@@ -83,6 +83,8 @@ export const api = {
     request<Preview>('POST', '/api/segments/preview', { rule }, signal),
   createCampaign: (brief: string, rule: Rule) =>
     request<Campaign>('POST', '/api/campaigns', { brief, rule }),
+  listCampaigns: (signal?: AbortSignal) =>
+    request<{ campaigns: CampaignListItem[] }>('GET', '/api/campaigns', undefined, signal),
   getCampaign: (id: number, signal?: AbortSignal) =>
     request<Campaign>('GET', `/api/campaigns/${id}`, undefined, signal),
   editContent: (id: number, version: number, c: { discount_percent: number; sets: SetTexts[] }) =>

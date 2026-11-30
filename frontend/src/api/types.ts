@@ -99,6 +99,15 @@ export interface Campaign {
   scheduled_at?: string
 }
 
+// One row of GET /api/campaigns. scheduled_at is the approval time (D-13). It is null before approval.
+export interface CampaignListItem {
+  id: number
+  brief_preview: string
+  status: CampaignStatus
+  created_at: string
+  scheduled_at: string | null
+}
+
 // Rows of one variant per channel. Approval reads them in the same transaction (D-14).
 export interface VariantCounts {
   variant: Variant
