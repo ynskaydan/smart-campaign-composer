@@ -147,7 +147,7 @@ func TestCancelScheduledCampaign(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st["cancelled"] != 4 || len(st) != 1 {
+	if st.ByStatus["cancelled"] != 4 || len(st.ByStatus) != 1 {
 		t.Fatalf("stats = %v, want 4 cancelled", st)
 	}
 	// Even when the time passes, the cancelled rows are not pending: the claim cannot take them.

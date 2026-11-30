@@ -22,12 +22,15 @@ type Content struct {
 	EmailSubject    string `json:"email_subject"`
 	EmailBody       string `json:"email_body"`
 	DiscountPercent *int   `json:"discount_percent"`
+	// Lang is the language of the texts. Empty means tr. It sets the accepted percent formats and the fallback name (D-15).
+	Lang string `json:"-"`
 }
 
 // Field names used in issues that are not stream fields.
 const (
 	FieldEmail    = "email" // subject or body
 	FieldDiscount = "discount_percent"
+	FieldSet      = "set" // a whole set (missing_set)
 )
 
 // Limits in runes (D-04). The body limit is a sanity bound.
@@ -40,8 +43,17 @@ const (
 // Variable is the only allowed personalization variable.
 const Variable = "{{first_name}}"
 
-// FallbackName replaces an empty first_name (D-04). The name budget is never below its length.
+// FallbackName replaces an empty first_name in a Turkish text (D-04). The name budget is never below the
+// longest fallback of all languages.
 const FallbackName = "Müşterimiz"
+
+// FallbackFor returns the fallback name of a language. An unknown language gets the Turkish one (D-15).
+func FallbackFor(lang string) string {
+	if lang == LangEN {
+		return "Customer"
+	}
+	return FallbackName
+}
 
 // Mode is the source of the text. It sets the severity of the fact checks (D-05).
 type Mode int
@@ -90,10 +102,16 @@ const (
 	CodeInventedDiscount   = "invented_discount"
 	CodeDiscountRange      = "discount_range"
 	CodeInvalidJSON        = "invalid_json"
+	CodeMissingSet         = "missing_set"   // a required (variant, lang) set has no texts (D-14)
+	CodeLangMismatch       = "lang_mismatch" // an en text has Turkish letters. A warning in both modes (D-15)
 )
 
 // Issue is one validation result. Message is English text for the repair prompt and logs.
+// Variant and Lang name the set of the issue. They are empty for an issue of the whole content
+// (discount_percent) (D-14).
 type Issue struct {
+	Variant  string   `json:"variant,omitempty"`
+	Lang     string   `json:"lang,omitempty"`
 	Field    string   `json:"field"`
 	Code     string   `json:"code"`
 	Severity Severity `json:"severity"`
@@ -102,7 +120,13 @@ type Issue struct {
 	Limit    int      `json:"limit,omitempty"`
 }
 
-func (i Issue) String() string { return i.Field + ": " + i.Message }
+// String is the line of the repair prompt. It names the set of the issue (D-14).
+func (i Issue) String() string {
+	if i.Variant != "" {
+		return fmt.Sprintf("[set %s/%s] %s: %s", i.Variant, i.Lang, i.Field, i.Message)
+	}
+	return i.Field + ": " + i.Message
+}
 
 // Limits are the inputs of a validation besides the content.
 // SMSNameRunes and EmailNameRunes: the length of {{first_name}} per channel (D-04).
@@ -128,6 +152,8 @@ var (
 	// signRe finds a percent sign. wordRe finds "yüzde" or "yuzde".
 	signRe = regexp.MustCompile(`%`)
 	wordRe = regexp.MustCompile(`(?i)y[üu]zde`)
+	// percentRe finds the English word, also "per cent". The number is before it ("30 percent").
+	percentRe = regexp.MustCompile(`(?i)per ?cent`)
 	// A number, or a range of numbers ("30-50", "30 – 50"). Every number of a range counts (D-05).
 	afterRe = regexp.MustCompile(`^(\s*)(\d+(?:[.,]\d+)?(?:\s?[-–—]\s?\d+(?:[.,]\d+)?)*)`)
 	// beforeRe: the number or range right before a sign. Leftmost-first gives the whole number ("130", not "30").
@@ -147,23 +173,43 @@ var (
 	varRe = regexp.MustCompile(`\{\{[^{}]*\}\}`)
 )
 
+// How a percentage is written (D-05, D-15).
+type form int
+
+const (
+	formLoose   form = iota // any other spelling: "% 30", "30 %", "yüzde30"
+	formPrefix              // %30
+	formSuffix              // 30%
+	formYuzde               // yüzde 30
+	formPercent             // 30 percent
+)
+
 // percent is one percentage found in a text. A range gives one percent per number.
 type percent struct {
-	pos      int    // byte offset in the normalized text
-	value    string // as written, for example "30" or "30,5"
-	accepted bool   // one of the three D-05 formats: %30, 30%, yüzde 30
+	pos   int    // byte offset in the normalized text
+	value string // as written, for example "30" or "30,5"
+	form  form
+}
+
+// acceptedIn reports whether the language accepts the way the percentage is written.
+// tr: %30, 30%, yüzde 30 (D-05). en: 30%, 30 percent (D-15).
+func (p percent) acceptedIn(lang string) bool {
+	if lang == LangEN {
+		return p.form == formSuffix || p.form == formPercent
+	}
+	return p.form == formPrefix || p.form == formSuffix || p.form == formYuzde
 }
 
 // addRange adds one percent for each number of a number or range.
-func addRange(out []percent, pos int, nums string, accepted bool) []percent {
+func addRange(out []percent, pos int, nums string, f form) []percent {
 	for _, n := range numRe.FindAllString(nums, -1) {
-		out = append(out, percent{pos: pos, value: n, accepted: accepted})
+		out = append(out, percent{pos: pos, value: n, form: f})
 	}
 	return out
 }
 
 // findPercents finds every percentage in a normalized text. Detection is broad:
-// "% 30", "30 %", "yüzde30" and "yuzde 30" are found too. Only %30, 30% and "yüzde 30" are accepted formats.
+// "% 30", "30 %", "yüzde30", "yuzde 30" and "30 percent" are found too. Which format is accepted depends on the language (acceptedIn).
 // A sign takes the number that touches it: first after ("2 %30" is 30), then before ("50% 30" is 50).
 // Only when no number touches it, a number across a space counts ("% 30", "40 %").
 func findPercents(s string) []percent {
@@ -173,19 +219,32 @@ func findPercents(s string) []percent {
 		before := beforeRe.FindStringSubmatch(s[:loc[0]])
 		switch {
 		case after != nil && after[1] == "":
-			out = addRange(out, loc[0], after[2], true)
+			out = addRange(out, loc[0], after[2], formPrefix)
 		case before != nil && before[2] == "":
-			out = addRange(out, loc[0], before[1], true)
+			out = addRange(out, loc[0], before[1], formSuffix)
 		case after != nil:
-			out = addRange(out, loc[0], after[2], false)
+			out = addRange(out, loc[0], after[2], formLoose)
 		case before != nil:
-			out = addRange(out, loc[0], before[1], false)
+			out = addRange(out, loc[0], before[1], formLoose)
+		}
+	}
+	for _, loc := range percentRe.FindAllStringIndex(s, -1) {
+		if m := beforeRe.FindStringSubmatch(s[:loc[0]]); m != nil {
+			f := formLoose
+			if m[2] == " " && strings.EqualFold(s[loc[0]:loc[1]], "percent") { // "per cent" is found, but not accepted
+				f = formPercent
+			}
+			out = addRange(out, loc[0], m[1], f)
 		}
 	}
 	for _, loc := range wordRe.FindAllStringIndex(s, -1) {
 		if m := afterRe.FindStringSubmatch(s[loc[1]:]); m != nil {
 			word := strings.ToLower(s[loc[0]:loc[1]])
-			out = addRange(out, loc[0], m[2], word == "yüzde" && m[1] == " ")
+			f := formLoose
+			if word == "yüzde" && m[1] == " " {
+				f = formYuzde
+			}
+			out = addRange(out, loc[0], m[2], f)
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].pos < out[j].pos })
@@ -222,11 +281,14 @@ func TemplateRunes(s string, nameRunes int) int {
 	return utf8.RuneCountInString(strings.ReplaceAll(s, Variable, "")) + n*nameRunes
 }
 
-// Render puts the name into the template. An empty name uses FallbackName (D-04).
-func Render(tmpl, firstName string) string {
+// Render puts the name into a Turkish template. An empty name uses FallbackName (D-04).
+func Render(tmpl, firstName string) string { return RenderIn(tmpl, firstName, LangTR) }
+
+// RenderIn puts the name into the template of a language. An empty name uses the fallback of that language (D-15).
+func RenderIn(tmpl, firstName, lang string) string {
 	name := strings.TrimSpace(firstName)
 	if name == "" {
-		name = FallbackName
+		name = FallbackFor(lang)
 	}
 	return strings.ReplaceAll(tmpl, Variable, name)
 }
@@ -264,6 +326,10 @@ func Validate(c Content, lim Limits, mode Mode) []Issue {
 		{FieldSubject, c.EmailSubject, SubjectLimit, lim.EmailNameRunes},
 		{FieldBody, c.EmailBody, BodyLimit, lim.EmailNameRunes},
 	}
+	lang := c.Lang
+	if lang == "" {
+		lang = LangTR
+	}
 	found := map[string]bool{} // field has the discount in an accepted format
 	for _, f := range fields {
 		if strings.TrimSpace(f.text) == "" {
@@ -271,6 +337,9 @@ func Validate(c Content, lim Limits, mode Mode) []Issue {
 			continue
 		}
 		checkVariables(f.name, f.text, add) // on the original text: only ASCII {{first_name}} renders
+		if lang == LangEN && turkishLetters(f.text) {
+			add(f.name, CodeLangMismatch, Warning, "the English text has Turkish letters")
+		}
 		nt := normalize(f.text)
 		if urlRe.MatchString(nt) {
 			add(f.name, CodeURL, factSev, "the text must not contain a URL, a domain name or an IP address")
@@ -289,7 +358,7 @@ func Validate(c Content, lim Limits, mode Mode) []Issue {
 			switch {
 			case discount == 0 || p.value != want:
 				other = true
-			case !p.accepted:
+			case !p.acceptedIn(lang):
 				format = true
 			default:
 				found[f.name] = true
@@ -303,7 +372,7 @@ func Validate(c Content, lim Limits, mode Mode) []Issue {
 			}
 		}
 		if format && !found[f.name] {
-			add(f.name, CodePercentFormat, factSev, fmt.Sprintf("write the discount as %%%d, %d%% or yüzde %d", discount, discount, discount))
+			add(f.name, CodePercentFormat, factSev, percentFormatMessage(lang, discount))
 		}
 	}
 
@@ -359,4 +428,47 @@ func hasCode(is []Issue, field, code string) bool {
 		}
 	}
 	return false
+}
+
+// ValidateSets validates the required sets of a bundle (D-14). Each set goes through Validate, so the rules
+// do not change. Issues of a set carry its variant and lang. A missing set blocks with missing_set.
+// discount_percent is one fact for all sets: its issues come once, without a set.
+func ValidateSets(b Bundle, required []Set, lim Limits, mode Mode) []Issue {
+	var out []Issue
+	seenDiscount := map[string]bool{} // code of a discount_percent issue that is already in out
+	for _, set := range required {
+		texts, ok := b.Find(set)
+		if !ok {
+			out = append(out, Issue{Variant: set.Variant, Lang: set.Lang, Field: FieldSet, Code: CodeMissingSet, Severity: Block,
+				Message: "the set " + set.String() + " is missing"})
+			continue
+		}
+		for _, is := range Validate(texts.Content(b.DiscountPercent), lim, mode) {
+			if is.Field == FieldDiscount {
+				if seenDiscount[is.Code] {
+					continue
+				}
+				seenDiscount[is.Code] = true
+				out = append(out, is)
+				continue
+			}
+			is.Variant, is.Lang = set.Variant, set.Lang
+			out = append(out, is)
+		}
+	}
+	return out
+}
+
+// percentFormatMessage names the accepted formats of a language.
+func percentFormatMessage(lang string, d int) string {
+	if lang == LangEN {
+		return fmt.Sprintf("write the discount as %d%% or %d percent", d, d)
+	}
+	return fmt.Sprintf("write the discount as %%%d, %d%% or yüzde %d", d, d, d)
+}
+
+// turkishLetters reports whether the text, without {{first_name}}, has ş ğ ı İ (or Ş Ğ).
+// It is a heuristic for a text in the wrong language. The name is data and can have these letters.
+func turkishLetters(text string) bool {
+	return strings.ContainsAny(strings.ReplaceAll(text, Variable, ""), "şğıİŞĞ")
 }

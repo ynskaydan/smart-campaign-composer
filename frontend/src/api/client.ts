@@ -1,5 +1,5 @@
 import type {
-  ApproveResult, Campaign, ContentEvent, Counts, GeneratedRule, Preview, Rule,
+  ApproveResult, Campaign, ContentEvent, Counts, GeneratedRule, Preview, Rule, SetTexts,
 } from './types'
 import { readEvents } from './sse'
 
@@ -85,9 +85,11 @@ export const api = {
     request<Campaign>('POST', '/api/campaigns', { brief, rule }),
   getCampaign: (id: number, signal?: AbortSignal) =>
     request<Campaign>('GET', `/api/campaigns/${id}`, undefined, signal),
-  editContent: (id: number, version: number, c: {
-    sms_text: string; email_subject: string; email_body: string; discount_percent: number
-  }) => request<Campaign>('PUT', `/api/campaigns/${id}/content`, { version, ...c }),
+  editContent: (id: number, version: number, c: { discount_percent: number; sets: SetTexts[] }) =>
+    request<Campaign>('PUT', `/api/campaigns/${id}/content`, { version, ...c }),
+  // ab_enabled: a fixed 50/50 split of variant a and b. The marketer sets no percent (D-14).
+  saveSettings: (id: number, version: number, abEnabled: boolean) =>
+    request<Campaign>('PUT', `/api/campaigns/${id}/settings`, { version, ab_enabled: abEnabled }),
   // scheduledLocal is "YYYY-MM-DDTHH:mm" in Europe/Istanbul. Without it the campaign sends now (D-13).
   approve: (id: number, version: number, expected: Counts, scheduledLocal?: string) =>
     request<ApproveResult>('POST', `/api/campaigns/${id}/approve`, {

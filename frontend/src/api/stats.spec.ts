@@ -4,7 +4,7 @@ import { BACKOFF_MS, watchStats, type StreamState } from './stats'
 import type { Snapshot } from './types'
 
 const snap = (sent: number): Snapshot => ({
-  campaign_id: 1, campaign_status: 'approved', total: 10, at: 't',
+  campaign_id: 1, campaign_status: 'approved', total: 10, by_variant: {}, by_lang: {}, at: 't',
   counts: { pending: 10 - sent, in_flight: 0, retry_scheduled: 0, sent, failed: 0, skipped: 0, cancelled: 0 },
 })
 const stream = (...snaps: Snapshot[]) =>

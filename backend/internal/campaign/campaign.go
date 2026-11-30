@@ -40,6 +40,8 @@ var (
 	ErrNotEditable = errors.New("campaign: content cannot change in this status")
 	// ErrInvalidDiscount: a human edit sent discount_percent outside 0..100.
 	ErrInvalidDiscount = errors.New("campaign: discount_percent must be 0..100")
+	// ErrInvalidSets: a human edit sent a set that is unknown, repeated or not required (D-14).
+	ErrInvalidSets = errors.New("campaign: invalid content sets")
 )
 
 // InvalidRuleError: the rule from the client did not pass segment.Validate.
@@ -69,23 +71,36 @@ type View struct {
 	Brief   string `json:"brief"`
 	Status  string `json:"status"`
 	Version int32  `json:"version"`
+	// ABEnabled: a fixed 50/50 split between variant a and variant b (D-14).
+	ABEnabled bool `json:"ab_enabled"`
 	// ScheduledAt is the time when the rows become due (D-13). Set on an approved campaign.
-	ScheduledAt *time.Time           `json:"scheduled_at,omitempty"`
-	Rule        segment.Rule         `json:"rule"`
-	RuleText    string               `json:"rule_text"`
-	Content     *content.Content     `json:"content"`
-	Source      string               `json:"content_source,omitempty"`
-	Issues      []content.Issue      `json:"issues"`
-	SMS         *content.SMSEstimate `json:"sms_estimate,omitempty"`
-	Limits      content.Limits       `json:"-"`
+	ScheduledAt *time.Time      `json:"scheduled_at,omitempty"`
+	Rule        segment.Rule    `json:"rule"`
+	RuleText    string          `json:"rule_text"`
+	Content     *ContentView    `json:"content"`
+	Source      string          `json:"content_source,omitempty"`
+	Issues      []content.Issue `json:"issues"`
+	Limits      content.Limits  `json:"-"`
+}
+
+// ContentView is the stored content: one discount_percent and the required sets in table order (D-14).
+// A required set with no stored texts is not in Sets. The issues have a missing_set block for it.
+type ContentView struct {
+	DiscountPercent *int      `json:"discount_percent"`
+	Sets            []SetView `json:"sets"`
+}
+
+// SetView is the texts of one set with the SMS estimate of its template.
+type SetView struct {
+	content.SetTexts
+	SMS content.SMSEstimate `json:"sms_estimate"`
 }
 
 // Edit is the content that the marketer changes, including discount_percent (D-05).
 // Without the field the marketer could not fix a discount that the LLM invented.
+// Sets holds the texts of each set. It can omit a required set. Then the content is blocked (D-14).
 type Edit struct {
-	SMSText         string
-	EmailSubject    string
-	EmailBody       string
+	Sets            []content.SetTexts
 	DiscountPercent int
 }
 
@@ -148,7 +163,8 @@ func (s *Service) GenerateContent(ctx context.Context, id int64, version int32, 
 		return View{}, err
 	}
 
-	in := content.Input{Brief: row.Brief, RuleText: segment.Describe(rule), Feedback: feedback, Limits: lim}
+	in := content.Input{Brief: row.Brief, RuleText: segment.Describe(rule), Feedback: feedback,
+		Sets: content.RequiredSets(row.AbEnabled), Limits: lim}
 	res, err := content.Generate(ctx, s.LLM, in, emit)
 	var nr *content.ErrNeedsReview
 	switch {
@@ -181,13 +197,70 @@ func (s *Service) EditContent(ctx context.Context, id int64, version int32, e Ed
 	if err != nil {
 		return View{}, err
 	}
+	required := content.RequiredSets(row.AbEnabled)
+	if err := checkEditSets(e.Sets, required); err != nil {
+		return View{}, err
+	}
 	d := e.DiscountPercent
-	c := content.Content{SMSText: e.SMSText, EmailSubject: e.EmailSubject, EmailBody: e.EmailBody, DiscountPercent: &d}
+	b := content.Bundle{DiscountPercent: &d, Sets: orderSets(e.Sets, required)}
 	status := StatusDraft
-	if content.HasBlock(content.Validate(c, lim, content.FromHuman)) {
+	if content.HasBlock(content.ValidateSets(b, required, lim, content.FromHuman)) {
 		status = StatusNeedsReview
 	}
-	return s.save(ctx, row, c, content.SourceHuman, status, lim)
+	return s.save(ctx, row, b, content.SourceHuman, status, lim)
+}
+
+// SaveSettings changes ab_enabled (D-14). D-06 guard: version, draft or needs_review, version + 1.
+// The status and the stored sets do not change. Required sets that are now missing block the approval.
+func (s *Service) SaveSettings(ctx context.Context, id int64, version int32, abEnabled bool) (View, error) {
+	row, err := s.load(ctx, id)
+	if err != nil {
+		return View{}, err
+	}
+	if err := editable(row, version); err != nil {
+		return View{}, err
+	}
+	out, err := store.New(s.DB).SaveSettings(ctx, store.SaveSettingsParams{ID: id, Version: version, AbEnabled: abEnabled})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return View{}, ErrConflict
+	}
+	if err != nil {
+		return View{}, fmt.Errorf("campaign: save settings: %w", err)
+	}
+	return s.view(ctx, out, nil)
+}
+
+// checkEditSets accepts only known, distinct sets that the campaign requires (D-14).
+func checkEditSets(sets []content.SetTexts, required []content.Set) error {
+	if len(sets) == 0 {
+		return ErrInvalidSets // an edit with no set would store content_source with no texts
+	}
+	need := map[content.Set]bool{}
+	for _, r := range required {
+		need[r] = true
+	}
+	seen := map[content.Set]bool{}
+	for _, t := range sets {
+		k := t.Set()
+		if !content.KnownSet(k) || !need[k] || seen[k] {
+			return ErrInvalidSets
+		}
+		seen[k] = true
+	}
+	return nil
+}
+
+// orderSets returns the sets in the order of required. Sets that are not given are left out.
+func orderSets(sets []content.SetTexts, required []content.Set) []content.SetTexts {
+	var out []content.SetTexts
+	for _, r := range required {
+		for _, t := range sets {
+			if t.Set() == r {
+				out = append(out, t)
+			}
+		}
+	}
+	return out
 }
 
 func (s *Service) load(ctx context.Context, id int64) (store.Campaign, error) {
@@ -212,28 +285,46 @@ func editable(row store.Campaign, version int32) error {
 }
 
 // save writes the content with the D-06 guard. 0 rows: the version or the status changed meanwhile.
-func (s *Service) save(ctx context.Context, row store.Campaign, c content.Content, source, status string, lim content.Limits) (View, error) {
+// The campaign row and the sets change in one transaction. The sets are replaced as a whole (D-14).
+func (s *Service) save(ctx context.Context, row store.Campaign, b content.Bundle, source, status string, lim content.Limits) (View, error) {
 	// needs_review keeps the last LLM output. Its discount_percent can be missing or any int.
 	// A value outside 0..100 is stored as NULL. NULL blocks in both modes (discount_range).
 	var discount pgtype.Int4
-	if d := c.DiscountPercent; d != nil && *d >= 0 && *d <= 100 {
+	if d := b.DiscountPercent; d != nil && *d >= 0 && *d <= 100 {
 		discount = pgtype.Int4{Int32: int32(*d), Valid: true} //nolint:gosec // *d is in 0..100, checked on this line.
 	}
-	out, err := store.New(s.DB).SaveContent(ctx, store.SaveContentParams{
-		ID:              row.ID,
-		Version:         row.Version,
-		SmsText:         pgtype.Text{String: c.SMSText, Valid: true},
-		EmailSubject:    pgtype.Text{String: c.EmailSubject, Valid: true},
-		EmailBody:       pgtype.Text{String: c.EmailBody, Valid: true},
-		DiscountPercent: discount,
-		ContentSource:   pgtype.Text{String: source, Valid: true},
-		Status:          status,
+	var out store.Campaign
+	err := platform.WithTx(ctx, s.Tx, func(tx pgx.Tx) error {
+		q := store.New(tx)
+		var err error
+		out, err = q.SaveContent(ctx, store.SaveContentParams{
+			ID:              row.ID,
+			Version:         row.Version,
+			DiscountPercent: discount,
+			ContentSource:   pgtype.Text{String: source, Valid: true},
+			Status:          status,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrConflict
+		}
+		if err != nil {
+			return fmt.Errorf("campaign: save content: %w", err)
+		}
+		if err := q.DeleteCampaignContents(ctx, row.ID); err != nil {
+			return fmt.Errorf("campaign: delete sets: %w", err)
+		}
+		for _, t := range b.Sets {
+			if err := q.InsertCampaignContent(ctx, store.InsertCampaignContentParams{
+				CampaignID: row.ID, Variant: t.Variant, Lang: t.Lang,
+				SmsText: t.SMSText, EmailSubject: t.EmailSubject, EmailBody: t.EmailBody,
+			}); err != nil {
+				return fmt.Errorf("campaign: insert set %s: %w", t.Set(), err)
+			}
+		}
+		return nil
 	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return View{}, ErrConflict
-	}
 	if err != nil {
-		return View{}, fmt.Errorf("campaign: save content: %w", err)
+		return View{}, err
 	}
 	return s.view(ctx, out, &lim)
 }
@@ -261,14 +352,24 @@ func decodeRule(row store.Campaign) (segment.Rule, error) {
 	return r, nil
 }
 
-// contentOf reads the stored content fields. A NULL discount_percent stays nil and blocks (D-05).
-func contentOf(row store.Campaign) content.Content {
-	c := content.Content{SMSText: row.SmsText.String, EmailSubject: row.EmailSubject.String, EmailBody: row.EmailBody.String}
+// bundleOf reads the stored sets of a campaign. Only the required sets are kept (D-14).
+// A NULL discount_percent stays nil and blocks (D-05).
+func (s *Service) bundleOf(ctx context.Context, row store.Campaign) (content.Bundle, error) {
+	rows, err := store.New(s.DB).ListCampaignContents(ctx, row.ID)
+	if err != nil {
+		return content.Bundle{}, fmt.Errorf("campaign: list sets: %w", err)
+	}
+	var b content.Bundle
 	if row.DiscountPercent.Valid {
 		d := int(row.DiscountPercent.Int32)
-		c.DiscountPercent = &d
+		b.DiscountPercent = &d
 	}
-	return c
+	stored := make([]content.SetTexts, len(rows))
+	for i, r := range rows {
+		stored[i] = content.SetTexts{Variant: r.Variant, Lang: r.Lang, SMSText: r.SmsText, EmailSubject: r.EmailSubject, EmailBody: r.EmailBody}
+	}
+	b.Sets = orderSets(stored, content.RequiredSets(row.AbEnabled))
+	return b, nil
 }
 
 // view builds the read model. lim is nil when the caller has no limits yet.
@@ -277,7 +378,7 @@ func (s *Service) view(ctx context.Context, row store.Campaign, lim *content.Lim
 	if err != nil {
 		return View{}, err
 	}
-	v := View{ID: row.ID, Brief: row.Brief, Status: row.Status, Version: row.Version,
+	v := View{ID: row.ID, Brief: row.Brief, Status: row.Status, Version: row.Version, ABEnabled: row.AbEnabled,
 		Rule: rule, RuleText: segment.Describe(rule), Issues: []content.Issue{}}
 	if row.Status == StatusApproved {
 		at, err := store.New(s.DB).GetApprovalSchedule(ctx, row.ID)
@@ -289,7 +390,7 @@ func (s *Service) view(ctx context.Context, row store.Campaign, lim *content.Lim
 			v.ScheduledAt = &t
 		}
 	}
-	if !row.SmsText.Valid {
+	if !row.ContentSource.Valid {
 		return v, nil
 	}
 	if lim == nil {
@@ -299,18 +400,29 @@ func (s *Service) view(ctx context.Context, row store.Campaign, lim *content.Lim
 		}
 		lim = &l
 	}
-	c := contentOf(row)
+	b, err := s.bundleOf(ctx, row)
+	if err != nil {
+		return View{}, err
+	}
 	mode, err := content.ModeFor(row.ContentSource.String)
 	if err != nil {
 		return View{}, err
 	}
-	issues := content.Validate(c, *lim, mode)
+	issues := content.ValidateSets(b, content.RequiredSets(row.AbEnabled), *lim, mode)
 	if row.Status == StatusNeedsReview && row.ContentSource.String == content.SourceLLM && !content.HasBlock(issues) {
 		issues = append(issues, content.Issue{Code: CodeInvalidOutput, Severity: content.Block,
 			Message: "the last model answer did not pass validation"})
 	}
-	est, ws := content.SMSWarnings(c.SMSText, lim.SMSNameRunes)
-	v.Content, v.Source, v.SMS, v.Limits = &c, row.ContentSource.String, &est, *lim
-	v.Issues = append(append(v.Issues, issues...), ws...) // never nil: the API returns [] (not null)
+	cv := &ContentView{DiscountPercent: b.DiscountPercent, Sets: []SetView{}}
+	for _, t := range b.Sets {
+		est, ws := content.SMSWarnings(t.SMSText, lim.SMSNameRunes)
+		for i := range ws {
+			ws[i].Variant, ws[i].Lang = t.Variant, t.Lang
+		}
+		cv.Sets = append(cv.Sets, SetView{SetTexts: t, SMS: est})
+		issues = append(issues, ws...)
+	}
+	v.Content, v.Source, v.Limits = cv, row.ContentSource.String, *lim
+	v.Issues = append(v.Issues, issues...) // never nil: the API returns [] (not null)
 	return v, nil
 }

@@ -80,11 +80,11 @@ func run() error {
 		if err != nil {
 			return httpapi.Snapshot{}, err
 		}
-		counts, err := delivery.Stats(ctx, pool, id)
+		stats, err := delivery.Stats(ctx, pool, id)
 		if err != nil {
 			return httpapi.Snapshot{}, err
 		}
-		snap := httpapi.NewSnapshot(id, v.Status, counts, time.Now())
+		snap := httpapi.NewSnapshot(id, v.Status, stats, time.Now())
 		snap.ScheduledAt = v.ScheduledAt
 		return snap, nil
 	}, time.Second)

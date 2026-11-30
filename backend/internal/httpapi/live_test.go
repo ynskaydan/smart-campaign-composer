@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/ynskaydan/smart-campaign-composer/backend/internal/campaign"
+	"github.com/ynskaydan/smart-campaign-composer/backend/internal/delivery"
 )
 
 // fakeSnapshots is a SnapshotFunc. It counts the calls per campaign. Campaign 404 does not exist.
@@ -33,7 +34,7 @@ func (f *fakeSnapshots) fn(_ context.Context, id int64) (Snapshot, error) {
 	}
 	f.calls[id]++
 	f.mu.Unlock()
-	return NewSnapshot(id, "approved", map[string]int{"sent": int(f.sent.Add(1)), "pending": 2}, time.Unix(0, 0).UTC()), nil
+	return NewSnapshot(id, "approved", delivery.StatsResult{ByStatus: map[string]int{"sent": int(f.sent.Add(1)), "pending": 2}}, time.Unix(0, 0).UTC()), nil
 }
 
 func (f *fakeSnapshots) callsFor(id int64) int {
@@ -300,5 +301,59 @@ func TestNoLiveRouteWithoutBroadcaster(t *testing.T) {
 	resp, _, _ := openStream(t, srv, "/api/campaigns/1/stream", "tok")
 	if resp.StatusCode != http.StatusNotFound && resp.StatusCode != http.StatusMethodNotAllowed {
 		t.Fatalf("status %d", resp.StatusCode)
+	}
+}
+
+// The snapshot adds counts per variant. The total is the sum of the statuses, not of the variants twice (D-14).
+func TestSnapshotByVariant(t *testing.T) {
+	stats := delivery.StatsResult{
+		ByStatus: map[string]int{"sent": 3, "pending": 2},
+		ByVariant: map[string]map[string]int{
+			"a": {"sent": 2, "pending": 1},
+			"b": {"sent": 1, "pending": 1},
+		},
+	}
+	s := NewSnapshot(7, "approved", stats, time.Unix(0, 0).UTC())
+	if s.Total != 5 {
+		t.Fatalf("total = %d, want 5", s.Total)
+	}
+	if len(s.ByVariant) != 2 || s.ByVariant["a"]["sent"] != 2 || s.ByVariant["b"]["pending"] != 1 {
+		t.Fatalf("by_variant = %v", s.ByVariant)
+	}
+	for variant, counts := range s.ByVariant {
+		if len(counts) != len(deliveryStatuses) {
+			t.Errorf("variant %s: %d statuses, want all %d (zero filled)", variant, len(counts), len(deliveryStatuses))
+		}
+	}
+	b, err := json.Marshal(s)
+	if err != nil || !strings.Contains(string(b), `"by_variant":{"a":{`) {
+		t.Fatalf("snapshot = %s, %v", b, err)
+	}
+	// No rows: by_variant is an empty object, not null.
+	b, _ = json.Marshal(NewSnapshot(7, "approved", delivery.StatsResult{}, time.Unix(0, 0).UTC()))
+	if !strings.Contains(string(b), `"by_variant":{}`) {
+		t.Fatalf("empty snapshot = %s", b)
+	}
+}
+
+// The snapshot adds counts per language, zero filled. Languages with no rows are not in it (D-15).
+func TestSnapshotByLang(t *testing.T) {
+	stats := delivery.StatsResult{
+		ByStatus:  map[string]int{"sent": 4, "pending": 1},
+		ByVariant: map[string]map[string]int{"a": {"sent": 4, "pending": 1}},
+		ByLang:    map[string]map[string]int{"tr": {"sent": 3}, "en": {"sent": 1, "pending": 1}},
+	}
+	s := NewSnapshot(7, "approved", stats, time.Unix(0, 0).UTC())
+	if s.Total != 5 || s.ByLang["tr"]["sent"] != 3 || s.ByLang["en"]["pending"] != 1 {
+		t.Fatalf("snapshot = %+v", s)
+	}
+	for lang, counts := range s.ByLang {
+		if len(counts) != len(deliveryStatuses) {
+			t.Errorf("language %s: %d statuses, want %d", lang, len(counts), len(deliveryStatuses))
+		}
+	}
+	b, _ := json.Marshal(NewSnapshot(7, "approved", delivery.StatsResult{}, time.Unix(0, 0).UTC()))
+	if !strings.Contains(string(b), `"by_lang":{}`) {
+		t.Fatalf("empty snapshot = %s", b)
 	}
 }

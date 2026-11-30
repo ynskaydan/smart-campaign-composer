@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"github.com/ynskaydan/smart-campaign-composer/backend/internal/delivery"
 )
 
 // Live dashboard (D-09, D-11). One aggregation per tick goes to all SSE clients of a campaign.
@@ -31,18 +33,36 @@ type Snapshot struct {
 	Status     string         `json:"campaign_status"`
 	Counts     map[string]int `json:"counts"` // every status of deliveryStatuses, zero filled
 	Total      int            `json:"total"`
+	// ByVariant has the counts per variant, each zero filled like Counts. Only variants with rows are in it (D-14).
+	ByVariant map[string]map[string]int `json:"by_variant"`
+	// ByLang has the counts per language, zero filled the same way (D-15).
+	ByLang map[string]map[string]int `json:"by_lang"`
 	// ScheduledAt is the time when the rows become due (D-13). Not set for a campaign without approval.
 	ScheduledAt *time.Time `json:"scheduled_at,omitempty"`
 	At          time.Time  `json:"at"`
 }
 
 // NewSnapshot builds a snapshot from the GROUP BY status result (delivery.Stats).
-func NewSnapshot(campaignID int64, campaignStatus string, byStatus map[string]int, at time.Time) Snapshot {
-	s := Snapshot{CampaignID: campaignID, Status: campaignStatus, Counts: make(map[string]int, len(deliveryStatuses)), At: at}
+// The total does not change with the variants: it is the sum of Counts.
+func NewSnapshot(campaignID int64, campaignStatus string, stats delivery.StatsResult, at time.Time) Snapshot {
+	s := Snapshot{CampaignID: campaignID, Status: campaignStatus, Counts: make(map[string]int, len(deliveryStatuses)),
+		ByVariant: make(map[string]map[string]int, len(stats.ByVariant)),
+		ByLang:    make(map[string]map[string]int, len(stats.ByLang)), At: at}
 	for _, st := range deliveryStatuses {
-		s.Counts[st] = byStatus[st]
-		s.Total += byStatus[st]
+		s.Counts[st] = stats.ByStatus[st]
+		s.Total += stats.ByStatus[st]
 	}
+	zeroFill := func(dst map[string]map[string]int, src map[string]map[string]int) {
+		for key, byStatus := range src {
+			counts := make(map[string]int, len(deliveryStatuses))
+			for _, st := range deliveryStatuses {
+				counts[st] = byStatus[st]
+			}
+			dst[key] = counts
+		}
+	}
+	zeroFill(s.ByVariant, stats.ByVariant)
+	zeroFill(s.ByLang, stats.ByLang)
 	return s
 }
 

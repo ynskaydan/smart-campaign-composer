@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { Content, SmsEstimate } from '@/api/types'
+import type { SmsEstimate, Texts } from '@/api/types'
 
 // Plain text only. The text is never rendered as HTML (D-05).
-const props = defineProps<{ content: Content; estimate?: SmsEstimate }>()
+// content has the texts of one set. Extra fields are ignored.
+const props = defineProps<{ content: Texts; estimate?: SmsEstimate }>()
 const sample = 'Ayşe'
 const EMPTY = 'Henüz metin yok.' // while the model has not written the field
 const fill = (s: string) => s.replaceAll('{{first_name}}', sample)

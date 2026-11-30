@@ -68,6 +68,7 @@ func TestMockContentTriggers(t *testing.T) {
 		return content.Input{
 			Brief:    caseBrief + marker,
 			RuleText: "Konya",
+			Sets:     mockOneSet,
 			Limits:   content.Limits{SMSNameRunes: 29, EmailNameRunes: 29},
 		}
 	}
@@ -117,7 +118,7 @@ func TestMockTriggersAreScopedPerCall(t *testing.T) {
 		}
 	}
 	for _, marker := range []string{"[[mock:segment-refused]]", "[[mock:segment-needs-review]]", "[[mock:segment-timeout]]"} {
-		in := content.Input{Brief: caseBrief + marker, RuleText: "Konya", Limits: content.Limits{SMSNameRunes: 29, EmailNameRunes: 29}}
+		in := content.Input{Brief: caseBrief + marker, RuleText: "Konya", Sets: mockOneSet, Limits: content.Limits{SMSNameRunes: 29, EmailNameRunes: 29}}
 		if _, err := content.Generate(context.Background(), Mock{}, in, func(content.Event) {}); err != nil {
 			t.Fatalf("%s on content: %v, want normal content", marker, err)
 		}
@@ -128,5 +129,25 @@ func TestMockTriggersAreScopedPerCall(t *testing.T) {
 func TestMockWithoutMarkerIsUnchanged(t *testing.T) {
 	if res, err := segment.Generate(context.Background(), Mock{}, caseBrief); err != nil || res.Kind != segment.KindRule {
 		t.Fatalf("res=%+v err=%v", res, err)
+	}
+}
+
+// The needs-review marker breaks the SMS of every set, so an A/B run ends in needs_review too (D-14).
+func TestMockNeedsReviewTwoSets(t *testing.T) {
+	in := content.Input{Brief: caseBrief + "[[mock:content-needs-review]]", RuleText: "Konya", Sets: mockTwoSets,
+		Limits: content.Limits{SMSNameRunes: 29, EmailNameRunes: 29}}
+	_, err := content.Generate(context.Background(), &countingStreamer{}, in, func(content.Event) {})
+	var nr *content.ErrNeedsReview
+	if !errors.As(err, &nr) {
+		t.Fatalf("err = %v, want ErrNeedsReview", err)
+	}
+	seen := map[string]bool{}
+	for _, is := range nr.Issues {
+		if is.Code == content.CodeTooLong {
+			seen[is.Variant] = true
+		}
+	}
+	if !seen[content.VariantA] || !seen[content.VariantB] {
+		t.Fatalf("too_long issues by variant = %v", seen)
 	}
 }

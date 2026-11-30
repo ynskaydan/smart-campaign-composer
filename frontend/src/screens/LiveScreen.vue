@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { api, ApiError } from '@/api/client'
 import { watchStats, type StreamState } from '@/api/stats'
 import type { Campaign, Snapshot } from '@/api/types'
-import { campaignStatusLabel, deliveryStatuses, errorText, statusHint, statusLabel, warningText } from '@/lib/messages'
+import { campaignStatusLabel, deliveryStatuses, errorText, langName, statusHint, statusLabel, variantName, warningText } from '@/lib/messages'
 import { useDraft } from '@/stores/draft'
 import { go } from '@/lib/route'
 import { formatIstanbul } from '@/lib/schedule'
@@ -13,6 +13,14 @@ const fmt = new Intl.NumberFormat('tr-TR')
 const draft = useDraft()
 // The warnings of the approval (for example a dropped channel). They are not lost after the redirect.
 const approvalWarnings = computed(() => (draft.approval?.id === props.id ? draft.approval.warnings : []))
+// The rows per variant and channel that the approval created (D-14). Shown once, like the warnings.
+const approvalVariants = computed(() => (draft.approval?.id === props.id ? draft.approval.variants : []))
+const approvalSummary = computed(() =>
+  approvalVariants.value.map((v) => `${variantName[v.variant]}: ${fmt.format(v.sms)} SMS, ${fmt.format(v.email)} e-posta`).join('; '))
+// The rows per language and channel of the approval (D-15).
+const approvalLanguages = computed(() => (draft.approval?.id === props.id ? draft.approval.languages : []))
+const languageSummary = computed(() =>
+  approvalLanguages.value.map((l) => `${langName[l.lang]}: ${fmt.format(l.sms)} SMS, ${fmt.format(l.email)} e-posta`).join('; '))
 const TERMINAL = ['sent', 'failed', 'skipped', 'cancelled'] as const
 
 const campaign = ref<Campaign | null>(null)
@@ -66,6 +74,25 @@ function onSnapshot(s: Snapshot) {
   const handled = (s.counts.sent ?? 0) + (s.counts.failed ?? 0) + (s.counts.skipped ?? 0)
   samples.value = [...samples.value, { t, done: handled }].filter((x) => t - x.t <= 10000)
 }
+
+// A bar for each key of a by_variant or by_lang map. Only with two keys or more (D-14, D-15).
+function groupRows(by: Record<string, Record<string, number>> | undefined) {
+  const keys = Object.keys(by ?? {}).sort()
+  if (keys.length < 2) return []
+  return keys.map((key) => {
+    const counts = by?.[key] ?? {}
+    const all = Object.values(counts).reduce((a, b) => a + b, 0)
+    const finished = TERMINAL.reduce((n, k) => n + (counts[k] ?? 0), 0)
+    return {
+      key, all, finished,
+      percent: all > 0 ? Math.floor((finished / all) * 100) : 0,
+      sent: counts.sent ?? 0, failed: counts.failed ?? 0,
+      pending: (counts.pending ?? 0) + (counts.retry_scheduled ?? 0) + (counts.in_flight ?? 0),
+    }
+  })
+}
+const variantRows = computed(() => groupRows(snap.value?.by_variant))
+const langRows = computed(() => groupRows(snap.value?.by_lang))
 
 const total = computed(() => snap.value?.total ?? 0)
 const done = computed(() => (snap.value ? terminalCount(snap.value) : 0))
@@ -174,6 +201,42 @@ const stateClass = computed(() => (state.value === 'live' && !slow.value ? 'ok' 
       <p v-if="state === 'stopped'" class="notice block" role="alert">
         Canlı bağlantı kapandı. Durum güncellenmiyor. Sayfayı yenileyin.
       </p>
+    </div>
+
+    <div v-if="variantRows.length" class="card" data-testid="variants">
+      <h2>A/B dağılımı</h2>
+      <p v-if="approvalSummary" class="small muted" data-testid="variant-counts">{{ approvalSummary }}</p>
+      <div v-for="r in variantRows" :key="r.key" class="variant-bar" :data-testid="`variant-${r.key}`">
+        <strong>{{ variantName[r.key as 'a' | 'b'] ?? r.key }}</strong>
+        <div
+          class="bar" role="progressbar" :aria-valuenow="r.percent" aria-valuemin="0" aria-valuemax="100"
+          :aria-label="`${variantName[r.key as 'a' | 'b'] ?? r.key} tamamlanan: ${r.finished} / ${r.all}`"
+        >
+          <div class="bar-fill" :style="{ width: r.percent + '%' }" />
+        </div>
+        <p class="small muted" style="margin: 0">
+          {{ fmt.format(r.finished) }} / {{ fmt.format(r.all) }} tamamlandı ·
+          gönderildi {{ fmt.format(r.sent) }} · başarısız {{ fmt.format(r.failed) }} · bekleyen {{ fmt.format(r.pending) }}
+        </p>
+      </div>
+    </div>
+
+    <div v-if="langRows.length" class="card" data-testid="languages">
+      <h2>Dil dağılımı</h2>
+      <p v-if="languageSummary" class="small muted" data-testid="language-counts">{{ languageSummary }}</p>
+      <div v-for="r in langRows" :key="r.key" class="variant-bar" :data-testid="`lang-${r.key}`">
+        <strong>{{ langName[r.key as 'tr' | 'en'] ?? r.key }}</strong>
+        <div
+          class="bar" role="progressbar" :aria-valuenow="r.percent" aria-valuemin="0" aria-valuemax="100"
+          :aria-label="`${langName[r.key as 'tr' | 'en'] ?? r.key} tamamlanan: ${r.finished} / ${r.all}`"
+        >
+          <div class="bar-fill" :style="{ width: r.percent + '%' }" />
+        </div>
+        <p class="small muted" style="margin: 0">
+          {{ fmt.format(r.finished) }} / {{ fmt.format(r.all) }} tamamlandı ·
+          gönderildi {{ fmt.format(r.sent) }} · başarısız {{ fmt.format(r.failed) }} · bekleyen {{ fmt.format(r.pending) }}
+        </p>
+      </div>
     </div>
 
     <div v-if="snap" class="stat-grid">

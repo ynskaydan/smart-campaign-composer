@@ -4,12 +4,28 @@ UPDATE deliveries
 SET status = 'cancelled', updated_at = now()
 WHERE campaign_id = $1 AND status IN ('pending', 'retry_scheduled');
 
--- Dashboard counts come from GROUP BY status (D-02, D-09).
+-- Dashboard counts come from GROUP BY status, variant, lang (D-02, D-09, D-14, D-15).
 -- name: CountDeliveriesByStatus :many
-SELECT status, count(*)::int AS count
+SELECT status, variant, lang, count(*)::int AS count
 FROM deliveries
 WHERE campaign_id = $1
-GROUP BY status;
+GROUP BY status, variant, lang;
+
+-- Rows per variant and channel. Approval reads it in the same transaction (D-14).
+-- name: CountDeliveriesByVariantChannel :many
+SELECT variant, channel, count(*)::int AS count
+FROM deliveries
+WHERE campaign_id = $1
+GROUP BY variant, channel
+ORDER BY variant, channel;
+
+-- Rows per language and channel. Approval reads it in the same transaction (D-15).
+-- name: CountDeliveriesByLangChannel :many
+SELECT lang, channel, count(*)::int AS count
+FROM deliveries
+WHERE campaign_id = $1
+GROUP BY lang, channel
+ORDER BY lang, channel;
 
 -- ClaimOne takes the oldest due row of a channel (D-02, D-08).
 -- It runs on the connection that holds the advisory lock of the channel. holds_advisory_lock checks that

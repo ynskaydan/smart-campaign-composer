@@ -1,5 +1,5 @@
 // All user-facing text of API codes. The API sends codes. The frontend owns the text (D-03, D-05).
-import type { Issue, IssueField, Warning } from '@/api/types'
+import type { Issue, IssueField, Lang, Variant, Warning } from '@/api/types'
 import { ApiError } from '@/api/client'
 
 export const channelName = { sms: 'SMS', email: 'E-posta' } as const
@@ -16,7 +16,11 @@ export function warningText(w: Warning): string {
   }
 }
 
+export const variantName: Record<Variant, string> = { a: 'Varyant A', b: 'Varyant B' }
+export const langName: Record<Lang, string> = { tr: 'Türkçe', en: 'İngilizce' }
+
 export const fieldLabel: Record<IssueField, string> = {
+  set: 'Metin seti',
   sms_text: 'SMS metni',
   email_subject: 'E-posta konusu',
   email_body: 'E-posta gövdesi',
@@ -26,11 +30,17 @@ export const fieldLabel: Record<IssueField, string> = {
 
 // Where the text of an issue sits. Used in "SMS metninde ..." style messages.
 const inField: Record<IssueField, string> = {
+  set: 'Metin setinde',
   sms_text: 'SMS metninde',
   email_subject: 'E-posta konusunda',
   email_body: 'E-posta gövdesinde',
   email: 'E-posta konusunda veya gövdesinde',
   discount_percent: 'İndirim oranında',
+}
+
+// The accepted discount formats of a language (D-05, D-15). tr: %30, 30%, yüzde 30. en: 30%, 30 percent.
+function formats(lang: Lang | undefined, d: number): string {
+  return lang === 'en' ? `${d}% veya ${d} percent` : `%${d}, ${d}% veya yüzde ${d}`
 }
 
 // issueText describes one validation issue. discount is the current discount_percent.
@@ -47,14 +57,16 @@ export function issueText(i: Issue, discount: number | null): string {
     case 'variable_syntax': return 'Değişken yazımı hatalı. {{first_name}} biçiminde yazın.'
     case 'url': return 'Metinde bağlantı, alan adı veya IP adresi var.'
     case 'discount_missing':
-      return d === null ? `${where} indirim oranı yok.` : `${where} indirim oranı yok. %${d} biçiminde yazın.`
+      return d === null ? `${where} indirim oranı yok.` : `${where} indirim oranı yok. ${formats(i.lang, d)} biçiminde yazın.`
     case 'other_percentage':
       return d === null ? 'Metinde indirim oranından farklı bir yüzde var.' : `Metinde indirim oranından (%${d}) farklı bir yüzde var.`
     case 'percent_format':
-      return d === null ? 'İndirim oranı geçerli bir biçimde yazılmamış.' : `İndirimi %${d}, ${d}% veya yüzde ${d} biçiminde yazın.`
+      return d === null ? 'İndirim oranı geçerli bir biçimde yazılmamış.' : `İndirimi ${formats(i.lang, d)} biçiminde yazın.`
     case 'discount_not_in_brief': return 'İndirim oranı brief içinde yazan bir yüzde olmalı.'
     case 'invented_discount': return 'Brief içinde yüzde yok. İndirim oranı 0 olmalı ve metinde yüzde olmamalı.'
     case 'discount_range': return 'İndirim oranı 0 ile 100 arasında bir tam sayı olmalı.'
+    case 'lang_mismatch': return 'İngilizce metinde Türkçe harf var (ş, ğ, ı, İ). Metin yanlış dilde olabilir.'
+    case 'missing_set': return 'Bu varyantın metni yok. Yeniden üretin veya elle yazıp kaydedin.'
     case 'invalid_json': return 'Model çıktısı okunamadı.'
     case 'invalid_output': return 'Model çıktısı geçersiz. Elle düzenleyin veya yeniden üretin.'
     case 'sms_ucs2': return 'SMS UCS-2 kodlaması kullanıyor. Segment başına 70 karakter sığar.'
@@ -86,6 +98,7 @@ export function errorText(e: unknown): string {
     case 'all_empty': return 'Hiçbir kanalda alıcı yok. Kampanya onaylanamaz.'
     case 'bad_schedule': return 'Gönderim zamanı okunamadı. Tarih ve saati seçin.'
     case 'invalid_schedule': return 'Gönderim zamanı geçmişte veya 30 günden uzak. Geçerli bir zaman seçin.'
+    case 'invalid_sets': return 'İçerik seti geçersiz. Sayfayı yenileyin.'
     case 'invalid_discount': return 'İndirim oranı 0 ile 100 arasında olmalı.'
     case 'not_found': return 'Kampanya bulunamadı.'
     case 'too_many_streams': return 'Çok fazla canlı izleme açık. Biraz sonra tekrar deneyin.'
@@ -126,4 +139,9 @@ export const statusHint: Record<DeliveryStatus, string> = {
 
 export const campaignStatusLabel: Record<string, string> = {
   draft: 'Taslak', needs_review: 'İnceleme gerekli', approved: 'Onaylandı', cancelled: 'İptal edildi',
+}
+
+// A tab of the content screen is one set: the variant and the language, for example A-TR (D-14, D-15).
+export function setLabel(variant: Variant, lang: Lang): string {
+  return `${variant.toUpperCase()}-${lang.toUpperCase()}`
 }

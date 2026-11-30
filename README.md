@@ -26,8 +26,8 @@ Go packages (D-11): `segment` and `content` are pure. They define their own inte
 
 1. The marketer writes a brief. The LLM returns a rule as JSON. The validator checks it. The compiler turns it into a SQL fragment with placeholders. LLM output never becomes SQL (D-03).
 2. The preview shows audience counts per channel. The backend adds the consent filter (D-03).
-3. The LLM streams SMS and email text. The backend checks facts and length. A failed check gets up to 2 repair attempts, then `needs_review` (D-04, D-05).
-4. The marketer edits and approves. One transaction creates all delivery rows. A count mismatch gives `409` and a rollback (D-06). The marketer can send now or schedule a time (Europe/Istanbul, up to 30 days ahead). The audience is frozen at approval. Rows wait until the time (D-13).
+3. The LLM streams SMS and email text in Turkish and English. With A/B on, it writes two variants of each, 12 texts in one call (D-14, D-15). The backend checks facts and length. A failed check gets up to 2 repair attempts, then `needs_review` (D-04, D-05).
+4. The marketer edits and approves. One transaction creates all delivery rows. A count mismatch gives `409` and a rollback (D-06). With A/B, a fixed hash splits the recipients 50/50 (D-14). Each recipient gets the text of the language of the user profile (D-15). The marketer can send now or schedule a time (Europe/Istanbul, up to 30 days ahead). The audience is frozen at approval. Rows wait until the time (D-13).
 5. The worker claims rows with a lease. It sends to the provider with a fixed idempotency key. The limiter allows 95 requests/s per channel (D-07, D-08).
 6. The worker writes the outcome with a fenced update (`lease_version`). Consent is checked again at send time (D-02, D-06).
 7. The dashboard reads counts from `GROUP BY status` and receives live updates by SSE (D-02).
@@ -98,6 +98,7 @@ Son 30 günde sepetini terk eden İstanbul'daki kullanıcılara %30 indirim hat�
 - Data stays on the `db-data` volume. `make down` keeps it.
 - Seed events are relative to the seed time. On an old volume the data ages. The 25–35 day gap moves with it (D-06).
 - To seed again: `docker compose down -v`, then `docker compose up`.
+- About 15 % of the users have the language `en` and an English first name (D-15). The language comes from the seeded random generator, so the same seed gives the same users. **A volume from an older version has only Turkish users: run `docker compose down -v` to get English users.**
 
 ## Mock provider
 
@@ -135,6 +136,18 @@ Measured with `make test-api` on 2026-11-29. Real Claude API. One run, one sampl
 | Content: first text delta | 1.3 s | 4.4 s |
 | Content: full stream (SMS, subject, body) | 3.4 s | 7.2 s |
 
+Content with the two languages (D-15). Owner run of `make test-api` on 2026-11-30, one sample per cell. One API call, no repair, `end_turn`, all fields streamed as `text_delta`:
+
+| Content call | Sonnet 5.5 | Opus 5.5 |
+|---|---|---|
+| Without A/B: 2 sets, 6 texts. First text delta | 2.2 s | 1.5 s |
+| Without A/B: full stream | 4.8 s | 4.8 s |
+| With A/B: 4 sets, 12 texts. First text delta | 2.9 s | 7.2 s |
+| With A/B: full stream | 8.7 s | 13.6 s |
+
+- The A/B call with 12 texts takes 8.7 s (Sonnet 5.5) and 13.6 s (Opus 5.5) in one call. The user sees text after the first delta.
+- The content request has a 90 s timeout for the call and its 2 repairs (D-12). The worst case is about 41 s. One call for each language is not needed (D-15).
+- The log lines are in model order: Sonnet 5.5 first, Opus 5.5 second. The sub-test times confirm it (Sonnet 4.83 s and 8.71 s, Opus 4.82 s and 13.55 s).
 - The user sees the first content text after the first delta. Sonnet 5.5 is faster for the segment rule and for the content stream. In this run Opus 5.5 was faster for the `unsupported` case.
 - Both models ended with `end_turn` and returned `discount_percent=30` for the case brief.
 - In this run Opus 5.5 needed one repair attempt for the segment rule (2 API calls). The repair loop recovered (D-03). The cause is not investigated.
@@ -150,12 +163,7 @@ The design is correct at seed scale (a few thousand users). These parts change f
 
 ## Skipped scope
 
-Bonus items not built (`docs/case.md`):
-
-- A/B variants.
-- Content in the user's language.
-
-Built: the CI pipeline (`.github/workflows/test.yml`) and scheduled send (D-13).
+All four bonus items of `docs/case.md` are built: the CI pipeline (`.github/workflows/test.yml`), scheduled send (D-13), A/B variants (D-14) and content in the language of the user (D-15).
 
 Out of scope (D-12 and "Out of scope" in `DECISIONS.md`). Each one is outside the case and adds complexity without a requirement:
 
@@ -184,6 +192,8 @@ Out of scope (D-12 and "Out of scope" in `DECISIONS.md`). Each one is outside th
 - A cancel does not stop messages already in flight (D-06).
 - Email dedupe lowercases ASCII only (`COLLATE "C"`, D-07). Emails that differ only in non-ASCII case, for example `Ç@x.com` and `ç@x.com`, are not duplicates. The seed uses ASCII emails.
 - A scheduled campaign freezes its audience at approval. "Last N days" is evaluated then, not at the send time (D-13).
+- A/B variants split the audience 50/50 by a hash of the campaign id and the user id. The split is not exact. There is no engagement data, so no winner selection (D-14).
+- Languages are `tr` and `en` only. Both texts are always required, also when no user has that language. The language of a dedupe group is the one of the kept user. The check for Turkish letters in an English text is a heuristic and only warns (D-15).
 
 ## Docs
 

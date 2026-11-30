@@ -6,20 +6,38 @@ import (
 	"unicode/utf8"
 )
 
-// Field names of the output schema that stream to the client (D-05).
+// Base field names of a set. The schema field name adds the set (FieldName).
 const (
 	FieldSMS     = "sms_text"
 	FieldSubject = "email_subject"
 	FieldBody    = "email_body"
 )
 
-// StreamFields are the string fields that the parser reports, in a fixed order.
-var StreamFields = []string{FieldSMS, FieldSubject, FieldBody}
+// StreamField is one string field of the output schema. Name is the schema name (sms_text_a_tr).
+// Base is the field without the set suffix (sms_text).
+type StreamField struct {
+	Name string
+	Base string
+	Set  Set
+}
 
-// FieldUpdate is the current decoded prefix of one string field.
+// StreamFields returns the string fields of the sets, in a fixed order: set by set, SMS, subject, body.
+func StreamFields(sets []Set) []StreamField {
+	var out []StreamField
+	for _, s := range sets {
+		for _, base := range []string{FieldSMS, FieldSubject, FieldBody} {
+			out = append(out, StreamField{Name: FieldName(base, s), Base: base, Set: s})
+		}
+	}
+	return out
+}
+
+// FieldUpdate is the current decoded prefix of one string field of one set.
 type FieldUpdate struct {
-	Field string
-	Text  string
+	Field   string // base name: sms_text, email_subject or email_body
+	Variant string
+	Lang    string
+	Text    string
 }
 
 // Parser reads the streamed JSON text and reports per-field string prefixes (D-05).
@@ -27,26 +45,29 @@ type FieldUpdate struct {
 // It holds back an open escape, a split \uXXXX or surrogate pair and a split UTF-8 rune,
 // so a reported prefix only grows.
 type Parser struct {
-	buf  []byte
-	last map[string]string
+	fields []StreamField
+	buf    []byte
+	last   map[string]string
 }
 
-// NewParser returns an empty parser. Use one parser per model call.
-func NewParser() *Parser { return &Parser{last: map[string]string{}} }
+// NewParser returns an empty parser for the fields of the sets. Use one parser per model call.
+func NewParser(sets []Set) *Parser {
+	return &Parser{fields: StreamFields(sets), last: map[string]string{}}
+}
 
-// Feed adds a text delta. It returns the fields whose value changed, in StreamFields order.
+// Feed adds a text delta. It returns the fields whose value changed, in field order.
 // The text is small (a few KB), so each call scans the buffer from the start.
 func (p *Parser) Feed(delta string) []FieldUpdate {
 	p.buf = append(p.buf, delta...)
 	vals := scanObject(p.buf)
 	var out []FieldUpdate
-	for _, f := range StreamFields {
-		v, ok := vals[f]
-		if !ok || v == p.last[f] {
+	for _, f := range p.fields {
+		v, ok := vals[f.Name]
+		if !ok || v == p.last[f.Name] {
 			continue
 		}
-		p.last[f] = v
-		out = append(out, FieldUpdate{Field: f, Text: v})
+		p.last[f.Name] = v
+		out = append(out, FieldUpdate{Field: f.Base, Variant: f.Set.Variant, Lang: f.Set.Lang, Text: v})
 	}
 	return out
 }

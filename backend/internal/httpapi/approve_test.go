@@ -205,7 +205,7 @@ func TestApproveSchedule(t *testing.T) {
 }
 
 func TestSnapshotScheduledAt(t *testing.T) {
-	s := NewSnapshot(7, "approved", map[string]int{"pending": 2}, time.Unix(0, 0).UTC())
+	s := NewSnapshot(7, "approved", delivery.StatsResult{ByStatus: map[string]int{"pending": 2}}, time.Unix(0, 0).UTC())
 	b, err := json.Marshal(s)
 	if err != nil || strings.Contains(string(b), "scheduled_at") {
 		t.Fatalf("a snapshot without a schedule has no scheduled_at: %s, %v", b, err)

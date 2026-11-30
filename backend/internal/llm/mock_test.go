@@ -105,24 +105,61 @@ func TestMockCitiesEqualSegmentCities(t *testing.T) {
 	}
 }
 
-func mockContent(t *testing.T, m Mock, brief string) (content.Content, int) {
+var (
+	mockOneSet  = []content.Set{{Variant: content.VariantA, Lang: content.LangTR}}
+	mockTwoSets = []content.Set{{Variant: content.VariantA, Lang: content.LangTR}, {Variant: content.VariantB, Lang: content.LangTR}}
+	mockAllSets = content.RequiredSets(true)
+)
+
+// mockBundle runs the mock for the sets and checks that the output decodes and is valid for the LLM mode.
+func mockBundle(t *testing.T, m Mock, brief string, sets []content.Set) (content.Bundle, int) {
 	t.Helper()
 	chunks := 0
 	text, stop, refusal, err := m.StreamJSON(context.Background(), content.CallName, "sys",
-		"Brief:\n<brief>\n"+brief+"\n</brief>\n", content.OutputSchema(), "low", func(string) { chunks++ })
+		"Brief:\n<brief>\n"+brief+"\n</brief>\n", content.OutputSchema(sets), "low", func(string) { chunks++ })
 	if err != nil || stop != "end_turn" || refusal != "" {
 		t.Fatalf("err=%v stop=%q refusal=%q", err, stop, refusal)
 	}
-	c, err := content.Decode(text)
+	b, err := content.Decode(text, sets)
 	if err != nil {
 		t.Fatalf("mock output does not decode: %v\n%s", err, text)
 	}
 	lim := content.EffectiveLimits(content.Limits{SMSNameRunes: 29, EmailNameRunes: 29})
 	lim.Brief = brief
-	if is := content.Validate(c, lim, content.FromLLM); len(is) > 0 {
+	if is := content.ValidateSets(b, sets, lim, content.FromLLM); len(is) > 0 {
 		t.Fatalf("mock content is invalid: %v", is)
 	}
-	return c, chunks
+	return b, chunks
+}
+
+func mockContent(t *testing.T, m Mock, brief string) (content.Content, int) {
+	t.Helper()
+	b, chunks := mockBundle(t, m, brief, mockOneSet)
+	return b.Sets[0].Content(b.DiscountPercent), chunks
+}
+
+// The mock writes every set that the schema asks for. Variant b has other texts and the same discount (D-14).
+func TestMockContentTwoSets(t *testing.T) {
+	for _, brief := range []string{
+		"Son 30 günde sepetine ürün ekleyip alışveriş yapmayan İstanbul'daki kullanıcılara %30 indirim hatırlatması gönder.",
+		"Sepet hatırlatması gönder",
+	} {
+		b, chunks := mockBundle(t, Mock{}, brief, mockTwoSets)
+		if len(b.Sets) != 2 || chunks < 5 {
+			t.Fatalf("sets = %d, chunks = %d", len(b.Sets), chunks)
+		}
+		a, bb := b.Sets[0], b.Sets[1]
+		if a.Variant != content.VariantA || bb.Variant != content.VariantB {
+			t.Fatalf("variants = %q %q", a.Variant, bb.Variant)
+		}
+		if a.SMSText == bb.SMSText || a.EmailSubject == bb.EmailSubject || a.EmailBody == bb.EmailBody {
+			t.Fatalf("variant b must differ from variant a: %+v", b.Sets)
+		}
+	}
+	// No schema: variant a only.
+	if b, _ := mockBundle(t, Mock{}, "x", mockOneSet); len(b.Sets) != 1 {
+		t.Fatalf("one-set schema gave %d sets", len(b.Sets))
+	}
 }
 
 func TestMockContent(t *testing.T) {
@@ -158,5 +195,26 @@ func TestMockContentCancel(t *testing.T) {
 	}
 	if _, _, _, err := (Mock{}).StreamJSON(context.Background(), "other", "s", "u", nil, "low", func(string) {}); err == nil {
 		t.Fatal("want unknown call error")
+	}
+}
+
+// Every required set is written in its language: English texts have no Turkish letters and use N% (D-15).
+// mockBundle checks the output with ValidateSets, so a lang_mismatch warning or a wrong percent format fails here.
+func TestMockContentAllSets(t *testing.T) {
+	for _, brief := range []string{"%30 indirim hatırlatması gönder.", "30 percent off reminder", "Sepet hatırlatması gönder"} {
+		b, _ := mockBundle(t, Mock{}, brief, mockAllSets)
+		if len(b.Sets) != 4 {
+			t.Fatalf("%q: sets = %d, want 4", brief, len(b.Sets))
+		}
+		for _, set := range b.Sets {
+			if set.Lang == content.LangEN && strings.ContainsAny(set.SMSText+set.EmailSubject+set.EmailBody, "şğıİŞĞçÇöÖüÜ") {
+				t.Errorf("%q: English set %s/%s has Turkish letters: %+v", brief, set.Variant, set.Lang, set)
+			}
+		}
+		tr, _ := b.Find(content.Set{Variant: content.VariantA, Lang: content.LangTR})
+		en, _ := b.Find(content.Set{Variant: content.VariantA, Lang: content.LangEN})
+		if tr.SMSText == en.SMSText {
+			t.Errorf("%q: the English set is the Turkish text", brief)
+		}
 	}
 }

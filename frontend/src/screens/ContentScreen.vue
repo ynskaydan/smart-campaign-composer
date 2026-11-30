@@ -1,19 +1,33 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { api, ApiError } from '@/api/client'
-import type { Campaign, Content, Issue, IssueField } from '@/api/types'
+import type { Campaign, Content, Issue, IssueField, Lang, SetTexts, Texts, Variant } from '@/api/types'
 import IssueList from '@/components/IssueList.vue'
 import MessagePreview from '@/components/MessagePreview.vue'
-import { errorText, fieldLabel, isStaleError, issueText } from '@/lib/messages'
+import { errorText, fieldLabel, isStaleError, issueText, setLabel } from '@/lib/messages'
 import { go } from '@/lib/route'
 
 const props = defineProps<{ id: number }>()
 
 const LIMITS = { sms_text: 160, email_subject: 80 } as const
-const EMPTY: Content = { sms_text: '', email_subject: '', email_body: '', discount_percent: null }
+const TEXT_FIELDS = ['sms_text', 'email_subject', 'email_body'] as const
+
+// A set is one variant in one language (D-14). The fixed table has the same order as the backend table.
+interface SetRef { variant: Variant; lang: Lang; key: string }
+const mkSet = (variant: Variant, lang: Lang): SetRef => ({ variant, lang, key: `${variant}/${lang}` })
+// Tab order: A-TR, A-EN, B-TR, B-EN. B shows only with A/B (D-14, D-15).
+const SET_A = mkSet('a', 'tr')
+const ALL_SETS = [mkSet('a', 'tr'), mkSet('a', 'en'), mkSet('b', 'tr'), mkSet('b', 'en')]
+
+const emptyTexts = (): Texts => ({ sms_text: '', email_subject: '', email_body: '' })
+const emptySets = (): Record<string, Texts> => Object.fromEntries(ALL_SETS.map((r) => [r.key, emptyTexts()]))
 
 const campaign = ref<Campaign | null>(null)
-const form = reactive<Content>({ ...EMPTY })
+// The fields of the form: the texts of each set and the one discount_percent.
+const form = reactive<{ discount_percent: number | null; sets: Record<string, Texts> }>({
+  discount_percent: null, sets: emptySets(),
+})
+const tabKey = ref(SET_A.key)
 const feedback = ref('')
 const phase = ref<'loading' | 'streaming' | 'ready' | 'failed'>('loading')
 const attempt = ref(1)
@@ -26,10 +40,19 @@ let ctrl: AbortController | null = null
 let loadCtrl: AbortController | null = null
 
 const streaming = computed(() => phase.value === 'streaming')
-const saved = computed(() => campaign.value?.content ?? EMPTY)
+const abEnabled = computed(() => campaign.value?.ab_enabled ?? false)
+// The sets that the campaign needs: both languages, and variant b with A/B.
+const required = computed(() => (abEnabled.value ? ALL_SETS : ALL_SETS.filter((r) => r.variant === 'a')))
+const tab = computed(() => required.value.find((r) => r.key === tabKey.value) ?? SET_A)
+const current = computed(() => form.sets[tab.value.key] ?? emptyTexts())
+const savedContent = computed<Content | null>(() => campaign.value?.content ?? null)
+function savedTexts(r: SetRef): Texts {
+  const s = savedContent.value?.sets.find((x) => x.variant === r.variant && x.lang === r.lang)
+  return s ? { sms_text: s.sms_text, email_subject: s.email_subject, email_body: s.email_body } : emptyTexts()
+}
 const dirty = computed(() =>
-  form.sms_text !== saved.value.sms_text || form.email_subject !== saved.value.email_subject ||
-  form.email_body !== saved.value.email_body || form.discount_percent !== saved.value.discount_percent)
+  form.discount_percent !== (savedContent.value?.discount_percent ?? null) ||
+  required.value.some((r) => TEXT_FIELDS.some((f) => form.sets[r.key]?.[f] !== savedTexts(r)[f])))
 const issues = computed(() => campaign.value?.issues ?? [])
 const hasBlock = computed(() => issues.value.some((i) => i.severity === 'block'))
 const needsReview = computed(() => campaign.value?.status === 'needs_review')
@@ -37,13 +60,26 @@ const canApprove = computed(() =>
   phase.value === 'ready' && !dirty.value && !!campaign.value?.content &&
   campaign.value.status === 'draft' && !hasBlock.value)
 
+const inSet = (i: Issue, r: SetRef) => i.variant === r.variant && i.lang === r.lang
+// The issues of one field of the open tab. discount_percent is one fact for all sets: its issues show on every tab.
 function forField(f: IssueField): Issue[] {
-  return issues.value.filter((i) => i.field === f)
+  return issues.value.filter((i) => i.field === f && (f === 'discount_percent' || inSet(i, tab.value)))
 }
 const emailIssues = computed(() => forField('email'))
+const setIssues = computed(() => forField('set'))
+const blocksOf = (r: SetRef) => issues.value.filter((i) => inSet(i, r) && i.severity === 'block').length
 
 function fillForm(c: Content | null) {
-  Object.assign(form, c ?? EMPTY)
+  form.discount_percent = c?.discount_percent ?? null
+  form.sets = emptySets()
+  for (const s of c?.sets ?? []) {
+    const r = ALL_SETS.find((x) => x.variant === s.variant && x.lang === s.lang)
+    if (r) form.sets[r.key] = { sms_text: s.sms_text, email_subject: s.email_subject, email_body: s.email_body }
+  }
+  if (!required.value.some((r) => r.key === tabKey.value)) tabKey.value = SET_A.key
+}
+function clearTexts() {
+  form.sets = emptySets()
 }
 const runes = (s: string) => [...s].length
 
@@ -92,20 +128,21 @@ async function generate(fb: string) {
   notice.value = ''
   error.value = ''
   stale.value = false
-  Object.assign(form, { sms_text: '', email_subject: '', email_body: '' })
+  clearTexts()
   let terminal = false
   try {
     for await (const ev of api.generateContent(campaign.value.id, campaign.value.version, fb, ctrl.signal)) {
       switch (ev.type) {
         case 'attempt':
           attempt.value = ev.data.attempt
-          Object.assign(form, { sms_text: '', email_subject: '', email_body: '' })
+          clearTexts()
           break
-        case 'field':
-          if (ev.data.field === 'sms_text' || ev.data.field === 'email_subject' || ev.data.field === 'email_body') {
-            form[ev.data.field] = ev.data.text
-          }
+        case 'field': {
+          const texts = form.sets[`${ev.data.variant}/${ev.data.lang}`]
+          const f = ev.data.field
+          if (texts && (f === 'sms_text' || f === 'email_subject' || f === 'email_body')) texts[f] = ev.data.text
           break
+        }
         case 'issues':
           repair.value = ev.data.issues
           break
@@ -163,9 +200,10 @@ async function save() {
   stale.value = false
   notice.value = ''
   try {
-    campaign.value = await api.editContent(campaign.value.id, campaign.value.version, {
-      sms_text: form.sms_text, email_subject: form.email_subject, email_body: form.email_body, discount_percent: d,
-    })
+    const sets: SetTexts[] = required.value.map((r) => ({
+      variant: r.variant, lang: r.lang, ...(form.sets[r.key] ?? emptyTexts()),
+    }))
+    campaign.value = await api.editContent(campaign.value.id, campaign.value.version, { discount_percent: d, sets })
     fillForm(campaign.value.content)
   } catch (e) {
     fail(e)
@@ -174,7 +212,31 @@ async function save() {
   }
 }
 
-const previewContent = computed<Content>(() => ({ ...form }))
+// The A/B switch. The split is fixed at 50/50. A new variant has no text: the marketer generates again (D-14).
+async function setAB(on: boolean) {
+  if (!campaign.value || saving.value || streaming.value || dirty.value) return
+  saving.value = true
+  error.value = ''
+  stale.value = false
+  notice.value = ''
+  try {
+    campaign.value = await api.saveSettings(campaign.value.id, campaign.value.version, on)
+    fillForm(campaign.value.content)
+    if (on && campaign.value.issues.some((i) => i.code === 'missing_set')) {
+      notice.value = 'A/B açıldı. B varyantı için metin yok. Yeniden üretin veya elle yazıp kaydedin.'
+    }
+  } catch (e) {
+    fail(e)
+  } finally {
+    saving.value = false
+  }
+}
+
+const previewEstimate = computed(() => {
+  if (dirty.value) return undefined
+  const s = savedContent.value?.sets.find((x) => x.variant === tab.value.variant && x.lang === tab.value.lang)
+  return s?.sms_estimate
+})
 </script>
 
 <template>
@@ -200,7 +262,9 @@ const previewContent = computed<Content>(() => ({ ...form }))
       <template v-else>Üretilen içerik doğrulamadan geçmedi. Onarım denemesi {{ attempt - 1 }}/2…</template>
       <button class="btn" type="button" style="margin-left: .75rem" @click="stop">Durdur</button>
       <ul v-if="repair?.length" style="margin-top: .5rem">
-        <li v-for="(i, n) in repair" :key="n">{{ fieldLabel[i.field] ?? i.field }}. {{ issueText(i, null) }}</li>
+        <li v-for="(i, n) in repair" :key="n">
+          <template v-if="i.variant && i.lang">{{ setLabel(i.variant, i.lang) }}. </template>{{ fieldLabel[i.field] ?? i.field }}. {{ issueText(i, null) }}
+        </li>
       </ul>
     </div>
     <p v-if="notice" class="notice warning" role="status">{{ notice }}</p>
@@ -212,16 +276,43 @@ const previewContent = computed<Content>(() => ({ ...form }))
       İnceleme gerekli. Model geçerli içerik üretemedi. Engelleri elle düzeltip kaydedin veya geri bildirimle yeniden üretin. Engeller kalkana kadar onay kapalıdır.
     </p>
 
+    <div class="card ab-card">
+      <label class="ab-switch">
+        <input
+          type="checkbox" :checked="abEnabled" :disabled="saving || streaming || dirty" data-testid="ab-toggle"
+          @change="setAB(($event.target as HTMLInputElement).checked)"
+        >
+        A/B testi: iki varyant, alıcılar %50 / %50 bölünür
+      </label>
+      <p class="muted small">
+        Bölünme sabittir. Aynı kişi SMS ve e-postada aynı varyantı alır. B varyantı farklı bir açıyla yazılır. İndirim oranı ve bilgiler aynı kalır.
+        Her alıcı kendi dilindeki metni alır: TR ve EN sekmeleri her zaman gerekir.
+        <template v-if="dirty"> Önce düzenlemeyi kaydedin.</template>
+      </p>
+    </div>
+
     <div class="grid-2">
       <form class="card" @submit.prevent="save">
+        <div class="tabs" role="tablist" aria-label="Metin setleri">
+          <button
+            v-for="r in required" :key="r.key" type="button" role="tab" class="tab"
+            :class="{ active: r.key === tab.key }" :aria-selected="r.key === tab.key"
+            :data-testid="`tab-${r.variant}-${r.lang}`" @click="tabKey = r.key"
+          >
+            {{ setLabel(r.variant, r.lang) }}
+            <span v-if="blocksOf(r)" class="tab-flag" :title="`${blocksOf(r)} engel`">!</span>
+          </button>
+        </div>
+        <IssueList :issues="setIssues" :discount="form.discount_percent" />
+
         <div class="field">
           <div class="field-head">
             <label for="sms">SMS metni</label>
-            <span class="counter" :class="{ over: runes(form.sms_text) > LIMITS.sms_text }">
-              {{ runes(form.sms_text) }} / {{ LIMITS.sms_text }}
+            <span class="counter" :class="{ over: runes(current.sms_text) > LIMITS.sms_text }">
+              {{ runes(current.sms_text) }} / {{ LIMITS.sms_text }}
             </span>
           </div>
-          <textarea id="sms" v-model="form.sms_text" rows="3" :readonly="streaming" :class="{ invalid: forField('sms_text').some((i) => i.severity === 'block') }" />
+          <textarea id="sms" v-model="current.sms_text" rows="3" :readonly="streaming" :class="{ invalid: forField('sms_text').some((i) => i.severity === 'block') }" />
           <IssueList :issues="forField('sms_text')" :discount="form.discount_percent" />
           <p class="muted small">Sayaç <code v-pre>{{first_name}}</code> yazısını olduğu gibi sayar. Sınır kontrolü en uzun isim uzunluğuyla yapılır.</p>
         </div>
@@ -229,17 +320,17 @@ const previewContent = computed<Content>(() => ({ ...form }))
         <div class="field">
           <div class="field-head">
             <label for="subject">E-posta konusu</label>
-            <span class="counter" :class="{ over: runes(form.email_subject) > LIMITS.email_subject }">
-              {{ runes(form.email_subject) }} / {{ LIMITS.email_subject }}
+            <span class="counter" :class="{ over: runes(current.email_subject) > LIMITS.email_subject }">
+              {{ runes(current.email_subject) }} / {{ LIMITS.email_subject }}
             </span>
           </div>
-          <input id="subject" v-model="form.email_subject" type="text" :readonly="streaming" :class="{ invalid: forField('email_subject').some((i) => i.severity === 'block') }">
+          <input id="subject" v-model="current.email_subject" type="text" :readonly="streaming" :class="{ invalid: forField('email_subject').some((i) => i.severity === 'block') }">
           <IssueList :issues="forField('email_subject')" :discount="form.discount_percent" />
         </div>
 
         <div class="field">
           <label for="body">E-posta gövdesi</label>
-          <textarea id="body" v-model="form.email_body" rows="7" :readonly="streaming" :class="{ invalid: forField('email_body').some((i) => i.severity === 'block') }" />
+          <textarea id="body" v-model="current.email_body" rows="7" :readonly="streaming" :class="{ invalid: forField('email_body').some((i) => i.severity === 'block') }" />
           <IssueList :issues="forField('email_body')" :discount="form.discount_percent" />
           <IssueList :issues="emailIssues" :discount="form.discount_percent" />
           <p class="muted small">Düz metin. Biçimlendirme ve HTML desteklenmez. Kişiselleştirme: <code v-pre>{{first_name}}</code></p>
@@ -277,7 +368,7 @@ const previewContent = computed<Content>(() => ({ ...form }))
       </form>
 
       <div class="card preview-card">
-        <MessagePreview :content="previewContent" :estimate="dirty ? undefined : campaign.sms_estimate" />
+        <MessagePreview :content="current" :estimate="previewEstimate" />
       </div>
     </div>
 

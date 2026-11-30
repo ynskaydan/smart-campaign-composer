@@ -32,14 +32,12 @@ VALUES ($1, $2, $3, $4, COALESCE(sqlc.narg(scheduled_at)::timestamptz, now()));
 -- name: GetApprovalSchedule :one
 SELECT scheduled_at FROM approvals WHERE campaign_id = $1;
 
--- SaveContent changes campaign content. D-06: version check, editable status, version + 1.
+-- SaveContent changes the campaign row of a content change. D-06: version check, editable status, version + 1.
+-- The texts are in campaign_contents. The caller replaces them in the same transaction (D-14).
 -- 0 rows: stale version or not editable.
 -- name: SaveContent :one
 UPDATE campaigns
-SET sms_text = sqlc.arg(sms_text),
-    email_subject = sqlc.arg(email_subject),
-    email_body = sqlc.arg(email_body),
-    discount_percent = sqlc.arg(discount_percent),
+SET discount_percent = sqlc.arg(discount_percent),
     content_source = sqlc.arg(content_source),
     status = sqlc.arg(status),
     version = version + 1,
@@ -48,3 +46,26 @@ WHERE id = sqlc.arg(id)
   AND version = sqlc.arg(version)
   AND status IN ('draft', 'needs_review')
 RETURNING *;
+
+-- SaveSettings changes ab_enabled (D-14). Same D-06 guard as SaveContent. The status does not change.
+-- name: SaveSettings :one
+UPDATE campaigns
+SET ab_enabled = sqlc.arg(ab_enabled),
+    version = version + 1,
+    updated_at = now()
+WHERE id = sqlc.arg(id)
+  AND version = sqlc.arg(version)
+  AND status IN ('draft', 'needs_review')
+RETURNING *;
+
+-- No D-06 guard here. Call it only in the transaction of SaveContent, after the guarded update (D-14).
+-- name: DeleteCampaignContents :exec
+DELETE FROM campaign_contents WHERE campaign_id = $1;
+
+-- No D-06 guard here. Call it only in the transaction of SaveContent, after the guarded update (D-14).
+-- name: InsertCampaignContent :exec
+INSERT INTO campaign_contents (campaign_id, variant, lang, sms_text, email_subject, email_body)
+VALUES ($1, $2, $3, $4, $5, $6);
+
+-- name: ListCampaignContents :many
+SELECT * FROM campaign_contents WHERE campaign_id = $1 ORDER BY variant, lang;

@@ -24,13 +24,20 @@ type Campaign struct {
 	Status          string
 	Version         int32
 	SegmentRule     []byte
-	SmsText         pgtype.Text
-	EmailSubject    pgtype.Text
-	EmailBody       pgtype.Text
 	DiscountPercent pgtype.Int4
 	CreatedAt       pgtype.Timestamptz
 	UpdatedAt       pgtype.Timestamptz
 	ContentSource   pgtype.Text
+	AbEnabled       bool
+}
+
+type CampaignContent struct {
+	CampaignID   int64
+	Variant      string
+	Lang         string
+	SmsText      string
+	EmailSubject string
+	EmailBody    string
 }
 
 type Consent struct {
@@ -59,6 +66,8 @@ type Delivery struct {
 	SentAt            pgtype.Timestamptz
 	CreatedAt         pgtype.Timestamptz
 	UpdatedAt         pgtype.Timestamptz
+	Variant           string
+	Lang              string
 }
 
 type Event struct {
@@ -78,4 +87,5 @@ type User struct {
 	EmailNorm pgtype.Text
 	PhoneE164 pgtype.Text
 	CreatedAt pgtype.Timestamptz
+	Language  string
 }

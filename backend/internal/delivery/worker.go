@@ -50,7 +50,7 @@ type Worker struct {
 	cfg      WorkerConfig
 	limiters map[Channel]*Limiter
 	held     heldLeases
-	cache    sync.Map // campaign id -> content.Content. Content cannot change after approval (D-06).
+	cache    sync.Map // campaign id -> content.Bundle. Content cannot change after approval (D-06).
 }
 
 // NewWorker returns a worker with defaults filled in.
@@ -243,7 +243,7 @@ func (w *Worker) handle(sendCtx context.Context, row store.Delivery) {
 	preCtx, cancelPre := w.dbContext(sendCtx)
 	defer cancelPre()
 
-	c, err := w.campaign(preCtx, row.CampaignID)
+	bundle, err := w.campaign(preCtx, row.CampaignID)
 	if err != nil {
 		slog.Error("worker: load campaign, the lease will expire", "delivery", row.ID, "err", err)
 		return
@@ -258,7 +258,15 @@ func (w *Worker) handle(sendCtx context.Context, row store.Delivery) {
 		w.settle(ch, ResultSkipped, lease, changed, err)
 		return
 	}
-	msg, err := BuildMessage(ch, c, row.Recipient, row.FirstName, row.IdempotencyKey.String)
+	// The set of the row: its variant and the language of the kept user (D-14, D-15).
+	texts, found := bundle.Find(content.Set{Variant: row.Variant, Lang: row.Lang})
+	if !found {
+		// Approval checks every required set, so this does not happen. A permanent failure is the safe end.
+		changed, err := MarkFailed(preCtx, w.cfg.DB, lease, errNoContentSet)
+		w.settle(ch, ResultFailed, lease, changed, err)
+		return
+	}
+	msg, err := BuildMessage(ch, texts.Content(bundle.DiscountPercent), row.Recipient, row.FirstName, row.IdempotencyKey.String)
 	if err != nil {
 		changed, err := MarkFailed(preCtx, w.cfg.DB, lease, truncate(err.Error()))
 		w.settle(ch, ResultFailed, lease, changed, err)
@@ -337,21 +345,37 @@ func (w *Worker) settle(ch Channel, result string, l Lease, changed bool, err er
 	}
 }
 
-// campaign returns the stored content of a campaign. It is cached: content cannot change after approval (D-06).
-func (w *Worker) campaign(ctx context.Context, id int64) (content.Content, error) {
+// errNoContentSet is the last_error of a row whose set has no stored content (D-14).
+const errNoContentSet = "no content set"
+
+// campaign returns the stored content of a campaign: all its sets. It is cached: content cannot change after approval (D-06).
+func (w *Worker) campaign(ctx context.Context, id int64) (content.Bundle, error) {
 	if v, ok := w.cache.Load(id); ok {
-		return v.(content.Content), nil //nolint:forcetypeassert // only this function stores into the cache.
+		return v.(content.Bundle), nil //nolint:forcetypeassert // only this function stores into the cache.
 	}
-	row, err := store.New(w.cfg.DB).GetCampaign(ctx, id)
+	q := store.New(w.cfg.DB)
+	row, err := q.GetCampaign(ctx, id)
 	if err != nil {
-		return content.Content{}, err
+		return content.Bundle{}, err
 	}
-	if !row.SmsText.Valid {
-		return content.Content{}, errors.New("campaign has no content")
+	rows, err := q.ListCampaignContents(ctx, id)
+	if err != nil {
+		return content.Bundle{}, err
 	}
-	c := content.Content{SMSText: row.SmsText.String, EmailSubject: row.EmailSubject.String, EmailBody: row.EmailBody.String}
-	w.cache.Store(id, c)
-	return c, nil
+	if !row.ContentSource.Valid || len(rows) == 0 {
+		return content.Bundle{}, errors.New("campaign has no content")
+	}
+	b := content.Bundle{}
+	if row.DiscountPercent.Valid {
+		d := int(row.DiscountPercent.Int32)
+		b.DiscountPercent = &d
+	}
+	for _, r := range rows {
+		b.Sets = append(b.Sets, content.SetTexts{Variant: r.Variant, Lang: r.Lang,
+			SMSText: r.SmsText, EmailSubject: r.EmailSubject, EmailBody: r.EmailBody})
+	}
+	w.cache.Store(id, b)
+	return b, nil
 }
 
 // releaseHeld gives back the leases that this process still holds (D-09).

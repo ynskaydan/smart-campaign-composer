@@ -26,6 +26,7 @@ type fakeCampaigns struct {
 	check    func(ctx context.Context, id int64, version int32) error
 	generate func(ctx context.Context, id int64, version int32, feedback string, emit func(content.Event)) (campaign.View, error)
 	edit     func(ctx context.Context, id int64, version int32, e campaign.Edit) (campaign.View, error)
+	settings func(ctx context.Context, id int64, version int32, ab bool) (campaign.View, error)
 }
 
 func (f *fakeCampaigns) Create(ctx context.Context, brief string, r segment.Rule) (campaign.View, error) {
@@ -43,6 +44,9 @@ func (f *fakeCampaigns) GenerateContent(ctx context.Context, id int64, v int32, 
 func (f *fakeCampaigns) EditContent(ctx context.Context, id int64, v int32, e campaign.Edit) (campaign.View, error) {
 	return f.edit(ctx, id, v, e)
 }
+func (f *fakeCampaigns) SaveSettings(ctx context.Context, id int64, v int32, ab bool) (campaign.View, error) {
+	return f.settings(ctx, id, v, ab)
+}
 func (f *fakeCampaigns) Approve(ctx context.Context, id int64, v int32, exp delivery.Counts, sched string) (campaign.ApproveResult, error) {
 	return f.approve(ctx, id, v, exp, sched)
 }
@@ -52,7 +56,8 @@ func (f *fakeCampaigns) Cancel(ctx context.Context, id int64, v int32) (campaign
 
 func draftView(id int64) campaign.View {
 	d := 30
-	c := content.Content{SMSText: "a %30", EmailSubject: "b", EmailBody: "c %30", DiscountPercent: &d}
+	c := campaign.ContentView{DiscountPercent: &d, Sets: []campaign.SetView{{
+		SetTexts: content.SetTexts{Variant: "a", Lang: "tr", SMSText: "a %30", EmailSubject: "b", EmailBody: "c %30"}}}}
 	return campaign.View{ID: id, Status: campaign.StatusDraft, Version: 1, Content: &c, Source: content.SourceLLM,
 		Issues: []content.Issue{}}
 }
@@ -170,7 +175,7 @@ func TestGenerateContentStream(t *testing.T) {
 				t.Errorf("feedback = %q", fb)
 			}
 			emit(content.Event{Type: content.EventAttempt, Attempt: 1})
-			emit(content.Event{Type: content.EventField, Attempt: 1, Field: "sms_text", Text: "Mer\nhaba"})
+			emit(content.Event{Type: content.EventField, Attempt: 1, Field: "sms_text", Variant: "b", Lang: "tr", Text: "Mer\nhaba"})
 			emit(content.Event{Type: content.EventIssues, Attempt: 1, Issues: []content.Issue{{Field: "sms_text", Code: "url", Severity: content.Block}}})
 			emit(content.Event{Type: content.EventAttempt, Attempt: 2})
 			return draftView(id), nil
@@ -194,7 +199,7 @@ func TestGenerateContentStream(t *testing.T) {
 	if strings.Join(names, ",") != "attempt,field,issues,attempt,done" {
 		t.Fatalf("events = %v", names)
 	}
-	if evs[1].data["text"] != "Mer\nhaba" || evs[1].data["field"] != "sms_text" {
+	if evs[1].data["text"] != "Mer\nhaba" || evs[1].data["field"] != "sms_text" || evs[1].data["variant"] != "b" || evs[1].data["lang"] != "tr" {
 		t.Fatalf("field event = %v", evs[1].data)
 	}
 	if evs[4].data["campaign"].(map[string]any)["status"] != "draft" {
@@ -311,10 +316,11 @@ func TestEditContent(t *testing.T) {
 	}}
 	d := campaignDeps(f)
 	body := func(version, discount string) string {
-		return `{"version":` + version + `,"sms_text":"a","email_subject":"b","email_body":"c"` + discount + `}`
+		return `{"version":` + version + `,"sets":[{"variant":"a","lang":"tr","sms_text":"a","email_subject":"b","email_body":"c"}]` + discount + `}`
 	}
 	rec, out := do(t, d, "PUT", "/api/campaigns/2/content", body("1", `,"discount_percent":40`))
-	if rec.Code != 200 || out["content_source"] != "human" || got.SMSText != "a" || got.EmailBody != "c" || got.DiscountPercent != 40 {
+	if rec.Code != 200 || out["content_source"] != "human" || len(got.Sets) != 1 || got.Sets[0].SMSText != "a" ||
+		got.Sets[0].EmailBody != "c" || got.Sets[0].Variant != "a" || got.DiscountPercent != 40 {
 		t.Fatalf("%d %v %+v", rec.Code, out, got)
 	}
 	if rec, out := do(t, d, "PUT", "/api/campaigns/2/content", body("9", `,"discount_percent":30`)); rec.Code != 409 || out["error"] != "version_conflict" {
@@ -332,10 +338,82 @@ func TestEditContent(t *testing.T) {
 	}
 }
 
+// Sets are required. A set that the service rejects is a 422. Unknown fields are a 400 (D-14).
+func TestEditContentSets(t *testing.T) {
+	f := &fakeCampaigns{edit: func(_ context.Context, id int64, _ int32, e campaign.Edit) (campaign.View, error) {
+		if len(e.Sets) == 2 {
+			return campaign.View{}, campaign.ErrInvalidSets
+		}
+		return draftView(id), nil
+	}}
+	d := campaignDeps(f)
+	set := func(variant string) string {
+		return `{"variant":"` + variant + `","lang":"tr","sms_text":"a","email_subject":"b","email_body":"c"}`
+	}
+	put := func(body string) (*httptest.ResponseRecorder, map[string]any) {
+		return do(t, d, "PUT", "/api/campaigns/2/content", body)
+	}
+	if rec, _ := put(`{"version":1,"discount_percent":30}`); rec.Code != 400 {
+		t.Fatalf("no sets: code %d", rec.Code)
+	}
+	if rec, out := put(`{"version":1,"discount_percent":30,"sets":[` + set("a") + `,` + set("b") + `]}`); rec.Code != 422 || out["error"] != "invalid_sets" {
+		t.Fatalf("invalid sets: %d %v", rec.Code, out)
+	}
+	if rec, _ := put(`{"version":1,"discount_percent":30,"sets":[{"variant":"a","lang":"tr","sms_text":"a","email_subject":"b","email_body":"c","x":1}]}`); rec.Code != 400 {
+		t.Fatalf("unknown field: code %d", rec.Code)
+	}
+	// The old flat body is gone.
+	if rec, _ := put(`{"version":1,"sms_text":"a","email_subject":"b","email_body":"c","discount_percent":30}`); rec.Code != 400 {
+		t.Fatalf("old body: code %d", rec.Code)
+	}
+}
+
+func TestSaveSettings(t *testing.T) {
+	var gotAB bool
+	var gotVersion int32
+	f := &fakeCampaigns{settings: func(_ context.Context, id int64, v int32, ab bool) (campaign.View, error) {
+		gotVersion, gotAB = v, ab
+		switch v {
+		case 9:
+			return campaign.View{}, campaign.ErrConflict
+		case 8:
+			return campaign.View{}, campaign.ErrNotEditable
+		case 7:
+			return campaign.View{}, campaign.ErrNotFound
+		}
+		view := draftView(id)
+		view.ABEnabled = ab
+		return view, nil
+	}}
+	d := campaignDeps(f)
+	put := func(body string) (*httptest.ResponseRecorder, map[string]any) {
+		return do(t, d, "PUT", "/api/campaigns/2/settings", body)
+	}
+	rec, out := put(`{"version":3,"ab_enabled":true}`)
+	if rec.Code != 200 || out["ab_enabled"] != true || gotVersion != 3 || !gotAB {
+		t.Fatalf("%d %v version=%d ab=%v", rec.Code, out, gotVersion, gotAB)
+	}
+	if rec, out := put(`{"version":9,"ab_enabled":true}`); rec.Code != 409 || out["error"] != "version_conflict" {
+		t.Fatalf("%d %v", rec.Code, out)
+	}
+	if rec, out := put(`{"version":8,"ab_enabled":true}`); rec.Code != 409 || out["error"] != "not_editable" {
+		t.Fatalf("%d %v", rec.Code, out)
+	}
+	if rec, _ := put(`{"version":7,"ab_enabled":true}`); rec.Code != 404 {
+		t.Fatalf("not found: code %d", rec.Code)
+	}
+	// Both fields are required. A percent field does not exist (fixed 50/50).
+	for _, body := range []string{`{"ab_enabled":true}`, `{"version":1}`, `{"version":1,"ab_enabled":true,"ab_percent":30}`, `{}`} {
+		if rec, _ := put(body); rec.Code != 400 {
+			t.Errorf("%s: code %d, want 400", body, rec.Code)
+		}
+	}
+}
+
 func TestCampaignRoutesNeedToken(t *testing.T) {
 	d := campaignDeps(&fakeCampaigns{})
 	for _, r := range [][2]string{{"POST", "/api/campaigns"}, {"GET", "/api/campaigns/1"},
-		{"POST", "/api/campaigns/1/content/generate"}, {"PUT", "/api/campaigns/1/content"},
+		{"POST", "/api/campaigns/1/content/generate"}, {"PUT", "/api/campaigns/1/content"}, {"PUT", "/api/campaigns/1/settings"},
 		{"POST", "/api/campaigns/1/approve"}, {"POST", "/api/campaigns/1/cancel"}} {
 		rec := httptest.NewRecorder()
 		NewRouter(d).ServeHTTP(rec, httptest.NewRequest(r[0], r[1], strings.NewReader("{}")))
@@ -362,7 +440,7 @@ func TestGenerateContentWithMockTriggers(t *testing.T) {
 			f := &fakeCampaigns{
 				check: func(context.Context, int64, int32) error { return nil },
 				generate: func(ctx context.Context, _ int64, _ int32, _ string, emit func(content.Event)) (campaign.View, error) {
-					in := content.Input{Brief: "Konya " + tc.marker, RuleText: "Konya", Limits: content.Limits{SMSNameRunes: 29, EmailNameRunes: 29}}
+					in := content.Input{Brief: "Konya " + tc.marker, RuleText: "Konya", Sets: content.RequiredSets(false), Limits: content.Limits{SMSNameRunes: 29, EmailNameRunes: 29}}
 					_, err := content.Generate(ctx, llm.Mock{}, in, emit)
 					return campaign.View{}, err
 				},

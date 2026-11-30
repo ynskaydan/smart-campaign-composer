@@ -87,3 +87,31 @@ func TestBuildMessageUnknownChannel(t *testing.T) {
 		t.Fatal("an unknown channel must fail")
 	}
 }
+
+// An empty first_name uses the fallback of the language of the set (D-04, D-15).
+func TestBuildMessageFallbackNameByLanguage(t *testing.T) {
+	tr := content.Content{SMSText: "Merhaba {{first_name}}, %30 indirim!", EmailSubject: "{{first_name}}", EmailBody: "{{first_name}}", Lang: content.LangTR}
+	en := content.Content{SMSText: "Hi {{first_name}}, 30% off!", EmailSubject: "{{first_name}}, 30% off", EmailBody: "Hi {{first_name}}", Lang: content.LangEN}
+	for _, tc := range []struct {
+		name, first, wantSMS, wantSubject string
+		c                                 content.Content
+	}{
+		{"tr empty", "", "Merhaba Müşterimiz, %30 indirim!", "Müşterimiz", tr},
+		{"en empty", "  ", "Hi Customer, 30% off!", "Customer, 30% off", en},
+		{"en name", "Emma", "Hi Emma, 30% off!", "Emma, 30% off", en},
+		// A Turkish name in an English text stays as it is.
+		{"en with Turkish name", "Şule", "Hi Şule, 30% off!", "Şule, 30% off", en},
+		{"no language is Turkish", "", "Merhaba Müşterimiz, %30 indirim!", "Müşterimiz", content.Content{SMSText: tr.SMSText, EmailSubject: tr.EmailSubject, EmailBody: tr.EmailBody}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sms, err := BuildMessage(SMS, tc.c, "+905321234567", tc.first, "k")
+			if err != nil || sms.Text != tc.wantSMS {
+				t.Fatalf("sms = %q, %v, want %q", sms.Text, err, tc.wantSMS)
+			}
+			mail, err := BuildMessage(Email, tc.c, "a@example.com", tc.first, "k")
+			if err != nil || mail.Subject != tc.wantSubject {
+				t.Fatalf("subject = %q, %v, want %q", mail.Subject, err, tc.wantSubject)
+			}
+		})
+	}
+}

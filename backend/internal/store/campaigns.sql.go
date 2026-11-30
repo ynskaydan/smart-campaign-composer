@@ -15,7 +15,7 @@ const approveCampaign = `-- name: ApproveCampaign :one
 UPDATE campaigns
 SET status = 'approved', version = version + 1, updated_at = now()
 WHERE id = $1 AND version = $2 AND status = 'draft'
-RETURNING id, brief, status, version, segment_rule, sms_text, email_subject, email_body, discount_percent, created_at, updated_at, content_source
+RETURNING id, brief, status, version, segment_rule, discount_percent, created_at, updated_at, content_source, ab_enabled
 `
 
 type ApproveCampaignParams struct {
@@ -33,13 +33,11 @@ func (q *Queries) ApproveCampaign(ctx context.Context, arg ApproveCampaignParams
 		&i.Status,
 		&i.Version,
 		&i.SegmentRule,
-		&i.SmsText,
-		&i.EmailSubject,
-		&i.EmailBody,
 		&i.DiscountPercent,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.ContentSource,
+		&i.AbEnabled,
 	)
 	return i, err
 }
@@ -48,7 +46,7 @@ const cancelCampaign = `-- name: CancelCampaign :one
 UPDATE campaigns
 SET status = 'cancelled', version = version + 1, updated_at = now()
 WHERE id = $1 AND version = $2 AND status IN ('draft', 'needs_review', 'approved')
-RETURNING id, brief, status, version, segment_rule, sms_text, email_subject, email_body, discount_percent, created_at, updated_at, content_source
+RETURNING id, brief, status, version, segment_rule, discount_percent, created_at, updated_at, content_source, ab_enabled
 `
 
 type CancelCampaignParams struct {
@@ -66,13 +64,11 @@ func (q *Queries) CancelCampaign(ctx context.Context, arg CancelCampaignParams) 
 		&i.Status,
 		&i.Version,
 		&i.SegmentRule,
-		&i.SmsText,
-		&i.EmailSubject,
-		&i.EmailBody,
 		&i.DiscountPercent,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.ContentSource,
+		&i.AbEnabled,
 	)
 	return i, err
 }
@@ -80,7 +76,7 @@ func (q *Queries) CancelCampaign(ctx context.Context, arg CancelCampaignParams) 
 const createCampaign = `-- name: CreateCampaign :one
 INSERT INTO campaigns (brief, segment_rule)
 VALUES ($1, $2)
-RETURNING id, brief, status, version, segment_rule, sms_text, email_subject, email_body, discount_percent, created_at, updated_at, content_source
+RETURNING id, brief, status, version, segment_rule, discount_percent, created_at, updated_at, content_source, ab_enabled
 `
 
 type CreateCampaignParams struct {
@@ -97,15 +93,23 @@ func (q *Queries) CreateCampaign(ctx context.Context, arg CreateCampaignParams) 
 		&i.Status,
 		&i.Version,
 		&i.SegmentRule,
-		&i.SmsText,
-		&i.EmailSubject,
-		&i.EmailBody,
 		&i.DiscountPercent,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.ContentSource,
+		&i.AbEnabled,
 	)
 	return i, err
+}
+
+const deleteCampaignContents = `-- name: DeleteCampaignContents :exec
+DELETE FROM campaign_contents WHERE campaign_id = $1
+`
+
+// No D-06 guard here. Call it only in the transaction of SaveContent, after the guarded update (D-14).
+func (q *Queries) DeleteCampaignContents(ctx context.Context, campaignID int64) error {
+	_, err := q.db.Exec(ctx, deleteCampaignContents, campaignID)
+	return err
 }
 
 const getApprovalSchedule = `-- name: GetApprovalSchedule :one
@@ -120,7 +124,7 @@ func (q *Queries) GetApprovalSchedule(ctx context.Context, campaignID int64) (pg
 }
 
 const getCampaign = `-- name: GetCampaign :one
-SELECT id, brief, status, version, segment_rule, sms_text, email_subject, email_body, discount_percent, created_at, updated_at, content_source FROM campaigns WHERE id = $1
+SELECT id, brief, status, version, segment_rule, discount_percent, created_at, updated_at, content_source, ab_enabled FROM campaigns WHERE id = $1
 `
 
 func (q *Queries) GetCampaign(ctx context.Context, id int64) (Campaign, error) {
@@ -132,13 +136,11 @@ func (q *Queries) GetCampaign(ctx context.Context, id int64) (Campaign, error) {
 		&i.Status,
 		&i.Version,
 		&i.SegmentRule,
-		&i.SmsText,
-		&i.EmailSubject,
-		&i.EmailBody,
 		&i.DiscountPercent,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.ContentSource,
+		&i.AbEnabled,
 	)
 	return i, err
 }
@@ -168,8 +170,66 @@ func (q *Queries) InsertApproval(ctx context.Context, arg InsertApprovalParams) 
 	return err
 }
 
+const insertCampaignContent = `-- name: InsertCampaignContent :exec
+INSERT INTO campaign_contents (campaign_id, variant, lang, sms_text, email_subject, email_body)
+VALUES ($1, $2, $3, $4, $5, $6)
+`
+
+type InsertCampaignContentParams struct {
+	CampaignID   int64
+	Variant      string
+	Lang         string
+	SmsText      string
+	EmailSubject string
+	EmailBody    string
+}
+
+// No D-06 guard here. Call it only in the transaction of SaveContent, after the guarded update (D-14).
+func (q *Queries) InsertCampaignContent(ctx context.Context, arg InsertCampaignContentParams) error {
+	_, err := q.db.Exec(ctx, insertCampaignContent,
+		arg.CampaignID,
+		arg.Variant,
+		arg.Lang,
+		arg.SmsText,
+		arg.EmailSubject,
+		arg.EmailBody,
+	)
+	return err
+}
+
+const listCampaignContents = `-- name: ListCampaignContents :many
+SELECT campaign_id, variant, lang, sms_text, email_subject, email_body FROM campaign_contents WHERE campaign_id = $1 ORDER BY variant, lang
+`
+
+func (q *Queries) ListCampaignContents(ctx context.Context, campaignID int64) ([]CampaignContent, error) {
+	rows, err := q.db.Query(ctx, listCampaignContents, campaignID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CampaignContent
+	for rows.Next() {
+		var i CampaignContent
+		if err := rows.Scan(
+			&i.CampaignID,
+			&i.Variant,
+			&i.Lang,
+			&i.SmsText,
+			&i.EmailSubject,
+			&i.EmailBody,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockCampaign = `-- name: LockCampaign :one
-SELECT id, brief, status, version, segment_rule, sms_text, email_subject, email_body, discount_percent, created_at, updated_at, content_source FROM campaigns WHERE id = $1 FOR UPDATE
+SELECT id, brief, status, version, segment_rule, discount_percent, created_at, updated_at, content_source, ab_enabled FROM campaigns WHERE id = $1 FOR UPDATE
 `
 
 // LockCampaign reads the row and holds the lock until the transaction ends. Approval and cancel use it (D-06).
@@ -182,37 +242,29 @@ func (q *Queries) LockCampaign(ctx context.Context, id int64) (Campaign, error) 
 		&i.Status,
 		&i.Version,
 		&i.SegmentRule,
-		&i.SmsText,
-		&i.EmailSubject,
-		&i.EmailBody,
 		&i.DiscountPercent,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.ContentSource,
+		&i.AbEnabled,
 	)
 	return i, err
 }
 
 const saveContent = `-- name: SaveContent :one
 UPDATE campaigns
-SET sms_text = $1,
-    email_subject = $2,
-    email_body = $3,
-    discount_percent = $4,
-    content_source = $5,
-    status = $6,
+SET discount_percent = $1,
+    content_source = $2,
+    status = $3,
     version = version + 1,
     updated_at = now()
-WHERE id = $7
-  AND version = $8
+WHERE id = $4
+  AND version = $5
   AND status IN ('draft', 'needs_review')
-RETURNING id, brief, status, version, segment_rule, sms_text, email_subject, email_body, discount_percent, created_at, updated_at, content_source
+RETURNING id, brief, status, version, segment_rule, discount_percent, created_at, updated_at, content_source, ab_enabled
 `
 
 type SaveContentParams struct {
-	SmsText         pgtype.Text
-	EmailSubject    pgtype.Text
-	EmailBody       pgtype.Text
 	DiscountPercent pgtype.Int4
 	ContentSource   pgtype.Text
 	Status          string
@@ -220,13 +272,11 @@ type SaveContentParams struct {
 	Version         int32
 }
 
-// SaveContent changes campaign content. D-06: version check, editable status, version + 1.
+// SaveContent changes the campaign row of a content change. D-06: version check, editable status, version + 1.
+// The texts are in campaign_contents. The caller replaces them in the same transaction (D-14).
 // 0 rows: stale version or not editable.
 func (q *Queries) SaveContent(ctx context.Context, arg SaveContentParams) (Campaign, error) {
 	row := q.db.QueryRow(ctx, saveContent,
-		arg.SmsText,
-		arg.EmailSubject,
-		arg.EmailBody,
 		arg.DiscountPercent,
 		arg.ContentSource,
 		arg.Status,
@@ -240,13 +290,47 @@ func (q *Queries) SaveContent(ctx context.Context, arg SaveContentParams) (Campa
 		&i.Status,
 		&i.Version,
 		&i.SegmentRule,
-		&i.SmsText,
-		&i.EmailSubject,
-		&i.EmailBody,
 		&i.DiscountPercent,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.ContentSource,
+		&i.AbEnabled,
+	)
+	return i, err
+}
+
+const saveSettings = `-- name: SaveSettings :one
+UPDATE campaigns
+SET ab_enabled = $1,
+    version = version + 1,
+    updated_at = now()
+WHERE id = $2
+  AND version = $3
+  AND status IN ('draft', 'needs_review')
+RETURNING id, brief, status, version, segment_rule, discount_percent, created_at, updated_at, content_source, ab_enabled
+`
+
+type SaveSettingsParams struct {
+	AbEnabled bool
+	ID        int64
+	Version   int32
+}
+
+// SaveSettings changes ab_enabled (D-14). Same D-06 guard as SaveContent. The status does not change.
+func (q *Queries) SaveSettings(ctx context.Context, arg SaveSettingsParams) (Campaign, error) {
+	row := q.db.QueryRow(ctx, saveSettings, arg.AbEnabled, arg.ID, arg.Version)
+	var i Campaign
+	err := row.Scan(
+		&i.ID,
+		&i.Brief,
+		&i.Status,
+		&i.Version,
+		&i.SegmentRule,
+		&i.DiscountPercent,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ContentSource,
+		&i.AbEnabled,
 	)
 	return i, err
 }

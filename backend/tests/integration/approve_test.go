@@ -28,7 +28,7 @@ func draftWithContent(t *testing.T, s *campaign.Service) campaign.View {
 func editGood(t *testing.T, s *campaign.Service, v campaign.View) campaign.View {
 	t.Helper()
 	g := goodContent()
-	return edit(t, s, v, campaign.Edit{SMSText: g.SMSText, EmailSubject: g.EmailSubject, EmailBody: g.EmailBody, DiscountPercent: 30})
+	return edit(t, s, v, oneSetEdit(g.SMSText, g.EmailSubject, g.EmailBody, 30))
 }
 
 func edit(t *testing.T, s *campaign.Service, v campaign.View, e campaign.Edit) campaign.View {
@@ -186,7 +186,7 @@ func TestApproveStaleVersionAndStatus(t *testing.T) {
 
 	// needs_review: a blocking issue (unknown variable). The version is right, the status is not.
 	bad := badContent()
-	nr := edit(t, s, v, campaign.Edit{SMSText: bad.SMSText, EmailSubject: bad.EmailSubject, EmailBody: bad.EmailBody, DiscountPercent: 30})
+	nr := edit(t, s, v, oneSetEdit(bad.SMSText, bad.EmailSubject, bad.EmailBody, 30))
 	if nr.Status != campaign.StatusNeedsReview {
 		t.Fatalf("fixture status = %s", nr.Status)
 	}
@@ -206,7 +206,7 @@ func TestApproveBlocksWhenLongerNameJoined(t *testing.T) {
 	base := "Merhaba {{first_name}} %30: "
 	text := base + strings.Repeat("a", 160-content.TemplateRunes(base, len([]rune(content.FallbackName))))
 	g := goodContent()
-	v = edit(t, s, v, campaign.Edit{SMSText: text, EmailSubject: g.EmailSubject, EmailBody: g.EmailBody, DiscountPercent: 30})
+	v = edit(t, s, v, oneSetEdit(text, g.EmailSubject, g.EmailBody, 30))
 	if v.Status != campaign.StatusDraft {
 		t.Fatalf("fixture must be a draft, got %s: %+v", v.Status, v.Issues)
 	}
@@ -306,7 +306,7 @@ func TestEditAfterApprovalFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	g := goodContent()
-	_, err = s.EditContent(context.Background(), v.ID, res.Campaign.Version, campaign.Edit{SMSText: g.SMSText + "!", EmailSubject: g.EmailSubject, EmailBody: g.EmailBody, DiscountPercent: 30})
+	_, err = s.EditContent(context.Background(), v.ID, res.Campaign.Version, oneSetEdit(g.SMSText+"!", g.EmailSubject, g.EmailBody, 30))
 	if !errors.Is(err, campaign.ErrNotEditable) {
 		t.Fatalf("err = %v, want ErrNotEditable", err)
 	}
@@ -332,7 +332,7 @@ func TestCancel(t *testing.T) {
 	if _, err := s.Cancel(ctx, v.ID, av.Version-1); !errors.Is(err, campaign.ErrConflict) {
 		t.Fatalf("stale version: err = %v, want ErrConflict", err)
 	}
-	if st, _ := delivery.Stats(ctx, tx, v.ID); st["cancelled"] != 0 {
+	if st, _ := delivery.Stats(ctx, tx, v.ID); st.ByStatus["cancelled"] != 0 {
 		t.Fatalf("a stale cancel changed rows: %v", st)
 	}
 
@@ -348,7 +348,7 @@ func TestCancel(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 6 rows: in_flight 1 and sent 1 stay. 4 rows (pending 3 + retry_scheduled 1) are cancelled.
-	if want := map[string]int{"in_flight": 1, "sent": 1, "cancelled": 4}; !reflect.DeepEqual(st, want) {
+	if want := map[string]int{"in_flight": 1, "sent": 1, "cancelled": 4}; !reflect.DeepEqual(st.ByStatus, want) {
 		t.Fatalf("stats = %v, want %v", st, want)
 	}
 
@@ -378,7 +378,7 @@ func TestCancelDraftAndNeedsReview(t *testing.T) {
 
 	v := create(t, s)
 	bad := badContent()
-	nr := edit(t, s, v, campaign.Edit{SMSText: bad.SMSText, EmailSubject: bad.EmailSubject, EmailBody: bad.EmailBody, DiscountPercent: 30})
+	nr := edit(t, s, v, oneSetEdit(bad.SMSText, bad.EmailSubject, bad.EmailBody, 30))
 	if got, err := s.Cancel(context.Background(), nr.ID, nr.Version); err != nil || got.Status != campaign.StatusCancelled {
 		t.Fatalf("cancel of needs_review: %+v, %v", got.Status, err)
 	}

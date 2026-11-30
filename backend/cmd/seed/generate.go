@@ -21,6 +21,7 @@ type User struct {
 	Email     *string
 	Phone     *string
 	City      string
+	Language  string // tr or en (D-15)
 }
 
 // Consent is one row of the consents table. No row means no consent.
@@ -59,6 +60,15 @@ var firstNames = []string{
 	"Işıl", "Şule", "Ahmet", "Mehmet", "Mustafa", "Ali", "Hüseyin", "İbrahim", "Ömer",
 	"Yusuf", "Murat", "Çağlar", "Buğra", "Can", "Deniz",
 }
+
+// englishFirstNames are the first names of the users whose language is en (D-15).
+var englishFirstNames = []string{
+	"Emma", "Olivia", "Sophia", "Grace", "Hannah", "Chloe", "Lucy", "Alice",
+	"James", "Oliver", "Daniel", "Henry", "Jack", "Thomas", "Samuel", "Ryan",
+}
+
+// englishShare is the percent of users with language en (D-15).
+const englishShare = 15
 
 var lastNames = []string{
 	"Yılmaz", "Kaya", "Demir", "Şahin", "Çelik", "Yıldız", "Yıldırım", "Öztürk", "Aydın",
@@ -187,7 +197,28 @@ func generate(rng *rand.Rand, now time.Time) Dataset {
 		}
 		ds.Events = append(ds.Events, eventsFor(rng, now, u.ID)...)
 	}
+	assignLanguages(rand.New(rand.NewPCG(rng.Uint64(), 2)), ds.Users) //nolint:gosec // Seed data must be deterministic. Not a security use.
 	return ds
+}
+
+// assignLanguages gives about englishShare percent of the users the language en (D-15).
+// It runs after all other data is made, with its own generator, so the other data does not change.
+// A plain Turkish first name becomes an English one. An empty or a long name stays.
+func assignLanguages(rng *rand.Rand, users []User) {
+	turkish := map[string]bool{}
+	for _, n := range firstNames {
+		turkish[n] = true
+	}
+	for i := range users {
+		users[i].Language = "tr"
+		if rng.IntN(100) >= englishShare {
+			continue
+		}
+		users[i].Language = "en"
+		if turkish[users[i].FirstName] {
+			users[i].FirstName = pick(rng, englishFirstNames)
+		}
+	}
 }
 
 func sourceWith(rng *rand.Rand, users []User, ok func(User) bool) User {

@@ -36,9 +36,16 @@ export interface Preview extends Counts {
   warnings: Warning[]
 }
 
-export type IssueField = 'sms_text' | 'email_subject' | 'email_body' | 'email' | 'discount_percent'
+// Variants and languages (D-14, D-15). The tables are fixed.
+export type Variant = 'a' | 'b'
+export type Lang = 'tr' | 'en'
+
+export type IssueField = 'sms_text' | 'email_subject' | 'email_body' | 'email' | 'discount_percent' | 'set'
 
 export interface Issue {
+  // The set of the issue. Not set for an issue of the whole content (discount_percent).
+  variant?: Variant
+  lang?: Lang
   field: IssueField
   code: string
   severity: 'block' | 'warning'
@@ -46,14 +53,17 @@ export interface Issue {
   limit?: number
 }
 
-export interface Content {
+// The three texts of one set.
+export interface Texts {
   sms_text: string
   email_subject: string
   email_body: string
-  discount_percent: number | null
 }
 
-export type CampaignStatus = 'draft' | 'needs_review' | 'approved' | 'cancelled'
+export interface SetTexts extends Texts {
+  variant: Variant
+  lang: Lang
+}
 
 export interface SmsEstimate {
   encoding: 'gsm7' | 'ucs2'
@@ -61,24 +71,53 @@ export interface SmsEstimate {
   segments: number
 }
 
+export interface SetView extends SetTexts {
+  sms_estimate: SmsEstimate
+}
+
+// The stored content: one discount_percent and the required sets. A set that has no texts is not in sets.
+export interface Content {
+  discount_percent: number | null
+  sets: SetView[]
+}
+
+export type CampaignStatus = 'draft' | 'needs_review' | 'approved' | 'cancelled'
+
 export interface Campaign {
   id: number
   brief: string
   status: CampaignStatus
   version: number
+  // A fixed 50/50 split between variant a and b (D-14).
+  ab_enabled: boolean
   rule: Rule
   rule_text: string
   content: Content | null
   content_source?: 'llm' | 'human'
   issues: Issue[]
-  sms_estimate?: SmsEstimate
   // The time when the rows become due (D-13). RFC 3339, UTC. Set on an approved campaign.
   scheduled_at?: string
+}
+
+// Rows of one variant per channel. Approval reads them in the same transaction (D-14).
+export interface VariantCounts {
+  variant: Variant
+  sms: number
+  email: number
+}
+
+// Rows of one language per channel (D-15).
+export interface LangCounts {
+  lang: Lang
+  sms: number
+  email: number
 }
 
 export interface ApproveResult {
   campaign: Campaign
   warnings: Warning[]
+  variants: VariantCounts[]
+  languages: LangCounts[]
 }
 
 export interface Snapshot {
@@ -86,6 +125,10 @@ export interface Snapshot {
   campaign_status: CampaignStatus
   counts: Record<string, number>
   total: number
+  // The same counts per variant. Only variants with rows are in it (D-14).
+  by_variant: Record<string, Record<string, number>>
+  // The same counts per language (D-15).
+  by_lang: Record<string, Record<string, number>>
   at: string
   scheduled_at?: string
 }
@@ -93,7 +136,7 @@ export interface Snapshot {
 // Events of POST /api/campaigns/{id}/content/generate.
 export type ContentEvent =
   | { type: 'attempt'; data: { attempt: number } }
-  | { type: 'field'; data: { attempt: number; field: string; text: string } }
+  | { type: 'field'; data: { attempt: number; field: string; variant: Variant; lang: Lang; text: string } }
   | { type: 'issues'; data: { attempt: number; issues: Issue[] } }
   | { type: 'done'; data: { campaign: Campaign } }
   | { type: 'needs_review'; data: { campaign: Campaign } }

@@ -6,7 +6,7 @@ describe('issueText', () => {
   // Every code that the backend can send must have its own text.
   const codes = ['empty', 'too_long', 'unknown_variable', 'variable_syntax', 'url', 'discount_missing',
     'other_percentage', 'percent_format', 'discount_not_in_brief', 'invented_discount', 'discount_range',
-    'invalid_json', 'invalid_output', 'sms_ucs2', 'sms_multi_segment']
+    'invalid_json', 'invalid_output', 'missing_set', 'lang_mismatch', 'sms_ucs2', 'sms_multi_segment']
   for (const code of codes) {
     it(`has text for ${code}`, () => {
       expect(issueText({ field: 'sms_text', code, severity: 'block', length: 170, limit: 160 }, 30))
@@ -62,5 +62,12 @@ describe('errorText for the schedule', () => {
   })
   it('does not call a bad schedule a stale campaign', () => {
     expect(isStaleError(new ApiError(422, 'invalid_schedule', {}))).toBe(false)
+  })
+})
+
+describe('A/B texts (D-14)', () => {
+  it('has text for missing_set and invalid_sets', () => {
+    expect(issueText({ field: 'set', code: 'missing_set', severity: 'block', variant: 'b', lang: 'tr' }, 30)).toContain('metni yok')
+    expect(errorText(new ApiError(422, 'invalid_sets', {}))).toContain('geçersiz')
   })
 })

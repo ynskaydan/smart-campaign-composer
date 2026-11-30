@@ -4,7 +4,7 @@ import { api, ApiError } from '@/api/client'
 import type { Campaign, Counts, Issue, Preview } from '@/api/types'
 import IssueList from '@/components/IssueList.vue'
 import MessagePreview from '@/components/MessagePreview.vue'
-import { errorText, isStaleError, warningText } from '@/lib/messages'
+import { errorText, isStaleError, langName, setLabel, warningText } from '@/lib/messages'
 import { go } from '@/lib/route'
 import { SCHEDULE_ZONE_LABEL, istanbulInputNow } from '@/lib/schedule'
 import { useDraft } from '@/stores/draft'
@@ -63,6 +63,8 @@ async function load() {
 
 const content = computed(() => campaign.value?.content ?? null)
 const discount = computed(() => content.value?.discount_percent ?? null)
+// One preview for each set: each variant in each language (D-14, D-15).
+const sets = computed(() => content.value?.sets ?? [])
 const issueWarnings = computed(() => (campaign.value?.issues ?? []).filter((i) => i.severity === 'warning'))
 const hasBlock = computed(() => (campaign.value?.issues ?? []).some((i) => i.severity === 'block'))
 const allEmpty = computed(() => !!counts.value && counts.value.sms === 0 && counts.value.email === 0)
@@ -91,7 +93,9 @@ async function approve() {
       campaign.value.id, campaign.value.version, counts.value,
       sendMode.value === 'later' ? scheduledLocal.value : undefined)
     // The live screen shows the warnings of the approval.
-    draft.approval = { id: res.campaign.id, warnings: res.warnings }
+    draft.approval = {
+      id: res.campaign.id, warnings: res.warnings, variants: res.variants ?? [], languages: res.languages ?? [],
+    }
     go({ name: 'live', id: res.campaign.id })
   } catch (e) {
     if (e instanceof ApiError && e.code === 'count_mismatch') {
@@ -129,7 +133,7 @@ async function approve() {
   <template v-else-if="campaign && content && counts && preview">
     <div v-if="error" class="notice" :class="tone" role="alert">
       {{ error }}
-      <IssueList v-if="blocked.length" :issues="blocked" :discount="discount" show-field />
+      <IssueList v-if="blocked.length" :issues="blocked" :discount="discount" show-field :show-set="true" />
       <div v-if="stale" class="actions"><button class="btn" type="button" @click="load">Yenile</button></div>
     </div>
 
@@ -158,13 +162,25 @@ async function approve() {
     <div class="card">
       <h2>Uyarılar</h2>
       <p v-if="!issueWarnings.length && !previewWarnings.length" class="muted">Uyarı yok.</p>
-      <IssueList :issues="issueWarnings" :discount="discount" show-field />
+      <IssueList :issues="issueWarnings" :discount="discount" show-field :show-set="true" />
       <p v-if="campaign.content_source === 'human'" class="muted small">
         İçerik elle kaydedildi. Farklı yüzde ve bağlantı denetimleri uyarı olarak gösterilir.
       </p>
     </div>
 
-    <div class="card"><MessagePreview :content="content" :estimate="campaign.sms_estimate" /></div>
+    <div class="variant-grid" data-testid="variants">
+      <div v-for="s in sets" :key="`${s.variant}/${s.lang}`" class="card" :data-testid="`set-${s.variant}-${s.lang}`">
+        <h2>{{ setLabel(s.variant, s.lang) }} · {{ langName[s.lang] }}</h2>
+        <MessagePreview :content="s" :estimate="s.sms_estimate" />
+      </div>
+    </div>
+    <p class="notice info" role="note" data-testid="lang-note">
+      Her alıcı kendi dilindeki metni alır. Dil kullanıcının profilinden gelir. Dil başına sayılar onaydan sonra canlı ekranda görünür.
+    </p>
+    <p v-if="campaign.ab_enabled" class="notice info" role="note" data-testid="ab-note">
+      A/B açık. Alıcılar kimliklerine göre yaklaşık %50 / %50 bölünür. Bölünme tam yarı yarıya olmayabilir.
+      Varyant başına sayılar onaydan sonra canlı ekranda görünür.
+    </p>
 
     <div class="card">
       <h2>Gönderim zamanı</h2>

@@ -87,7 +87,7 @@ func recipients(t *testing.T, tx pgx.Tx, ch delivery.Channel, f segment.Fragment
 	var out []delivery.Recipient
 	for rows.Next() {
 		var r delivery.Recipient
-		if err := rows.Scan(&r.UserID, &r.Recipient, &r.FirstName); err != nil {
+		if err := rows.Scan(&r.UserID, &r.Recipient, &r.FirstName, &r.Lang); err != nil {
 			t.Fatal(err)
 		}
 		out = append(out, r)

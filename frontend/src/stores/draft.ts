@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
-import type { Preview, Rule, Warning } from '@/api/types'
+import type { LangCounts, Preview, Rule, VariantCounts, Warning } from '@/api/types'
 
 // The draft before a campaign exists: the brief and the rule that the marketer edits.
 export const useDraft = defineStore('draft', () => {
@@ -8,8 +8,8 @@ export const useDraft = defineStore('draft', () => {
   const rule = ref<Rule | null>(null)
   const ruleText = ref('')
   const preview = ref<Preview | null>(null)
-  // The warnings that the approval of one campaign returned. The live screen shows them.
-  const approval = ref<{ id: number; warnings: Warning[] } | null>(null)
+  // The warnings and the rows per variant that the approval of one campaign returned. The live screen shows them.
+  const approval = ref<{ id: number; warnings: Warning[]; variants: VariantCounts[]; languages: LangCounts[] } | null>(null)
 
   function start(b: string, r: Rule, text: string) {
     brief.value = b

@@ -171,3 +171,83 @@ func TestGenerateExactlyTwentyDuplicatesOptedOut(t *testing.T) {
 		t.Fatalf("duplicates opted out on the shared channel = %d, want %d", optedOut, optedOutDups)
 	}
 }
+
+// About 15 percent of the users have language en. The share is the same for a fixed seed (D-15).
+func TestGenerateLanguageShare(t *testing.T) {
+	ds := gen()
+	en := 0
+	for _, u := range ds.Users {
+		switch u.Language {
+		case "en":
+			en++
+		case "tr":
+		default:
+			t.Fatalf("user %d has language %q", u.ID, u.Language)
+		}
+	}
+	// 5000 users, 15 percent: 750. The band is about 5 standard deviations wide.
+	if en < 650 || en > 850 {
+		t.Fatalf("en users = %d of %d, want about 15%%", en, len(ds.Users))
+	}
+	again := 0
+	for _, u := range gen().Users {
+		if u.Language == "en" {
+			again++
+		}
+	}
+	if again != en {
+		t.Fatalf("en users: %d, then %d for the same seed", en, again)
+	}
+}
+
+// An English user has an English first name, unless the name is empty or one of the long test names.
+// A Turkish user keeps a Turkish name (D-15).
+func TestGenerateLanguageNames(t *testing.T) {
+	english := map[string]bool{}
+	for _, n := range englishFirstNames {
+		english[n] = true
+	}
+	turkish := map[string]bool{}
+	for _, n := range firstNames {
+		turkish[n] = true
+	}
+	long := map[string]bool{}
+	for _, n := range longFirstNames {
+		long[n] = true
+	}
+	var enNamed, trNamed int
+	for _, u := range gen().Users {
+		switch u.Language {
+		case "en":
+			if turkish[u.FirstName] {
+				t.Fatalf("English user %d has the Turkish name %q", u.ID, u.FirstName)
+			}
+			if english[u.FirstName] {
+				enNamed++
+			} else if u.FirstName != "" && !long[u.FirstName] {
+				t.Fatalf("English user %d has the name %q", u.ID, u.FirstName)
+			}
+		case "tr":
+			if english[u.FirstName] {
+				t.Fatalf("Turkish user %d has the English name %q", u.ID, u.FirstName)
+			}
+			trNamed++
+		}
+	}
+	if enNamed == 0 || trNamed == 0 {
+		t.Fatalf("English names %d, Turkish users %d", enNamed, trNamed)
+	}
+}
+
+// The language step does not change the other data: users, consents and events keep their values for the seed.
+func TestGenerateLanguageDoesNotShiftOtherData(t *testing.T) {
+	a, b := gen(), gen()
+	if !reflect.DeepEqual(a.Consents, b.Consents) || !reflect.DeepEqual(a.Events, b.Events) {
+		t.Fatal("consents or events differ for the same seed")
+	}
+	for i := range a.Users {
+		if a.Users[i].City != b.Users[i].City || a.Users[i].Phone == nil != (b.Users[i].Phone == nil) {
+			t.Fatalf("user %d differs", a.Users[i].ID)
+		}
+	}
+}

@@ -42,18 +42,45 @@ func (f *fakeStreamer) StreamJSON(ctx context.Context, name, system, user string
 	return r.text, r.stop, r.refusal, r.err
 }
 
+var (
+	oneSet  = []Set{{VariantA, LangTR}}
+	twoSets = []Set{{VariantA, LangTR}, {VariantB, LangTR}}
+)
+
+// jsonOf returns the model output of the set a/tr with the texts of c.
 func jsonOf(t *testing.T, c Content) string {
 	t.Helper()
-	b, err := json.Marshal(c)
-	if err != nil {
-		t.Fatal(err)
+	return jsonSets(t, c.DiscountPercent, map[Set]Content{oneSet[0]: c})
+}
+
+// jsonSets returns the model output for the sets. The schema order is kept: set by set.
+func jsonSets(t *testing.T, discount *int, texts map[Set]Content) string {
+	t.Helper()
+	var parts []string
+	add := func(name string, v any) {
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		k, _ := json.Marshal(name)
+		parts = append(parts, string(k)+":"+string(b))
 	}
-	return string(b)
+	for _, set := range KnownSets() {
+		c, ok := texts[set]
+		if !ok {
+			continue
+		}
+		add(FieldName(FieldSMS, set), c.SMSText)
+		add(FieldName(FieldSubject, set), c.EmailSubject)
+		add(FieldName(FieldBody, set), c.EmailBody)
+	}
+	add(FieldDiscount, discount)
+	return "{" + strings.Join(parts, ",") + "}"
 }
 
 func input() Input {
 	return Input{Brief: caseBrief, RuleText: "son 30 günde sepete ürün ekleyip sonra satın almayan ve İstanbul'da yaşayan",
-		Limits: Limits{SMSNameRunes: 29, EmailNameRunes: 29}}
+		Sets: oneSet, Limits: Limits{SMSNameRunes: 29, EmailNameRunes: 29}}
 }
 
 func invalidContent() Content {
@@ -71,7 +98,7 @@ func TestGenerateFirstTry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !equal(res.Content, valid()) {
+	if !equalBundle(res.Content, valid()) {
 		t.Fatalf("content = %+v", res.Content)
 	}
 	if f.calls != 1 || f.names[0] != CallName || f.efforts[0] != "low" {
@@ -104,7 +131,7 @@ func TestGenerateRepairThenValid(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !equal(res.Content, valid()) || f.calls != 2 {
+	if !equalBundle(res.Content, valid()) || f.calls != 2 {
 		t.Fatalf("calls=%d content=%+v", f.calls, res.Content)
 	}
 	// The repair prompt holds the brief, the previous answer as data and the issues.
@@ -136,21 +163,22 @@ func TestGenerateNeedsReview(t *testing.T) {
 	if f.calls != 3 {
 		t.Fatalf("calls = %d, want 1 + 2 repairs", f.calls)
 	}
-	if !equal(nr.Last, invalidContent()) || !HasBlock(nr.Issues) {
+	if !equalBundle(nr.Last, invalidContent()) || !HasBlock(nr.Issues) {
 		t.Fatalf("last = %+v issues = %v", nr.Last, codes(nr.Issues))
 	}
 }
 
 // Broken JSON at the last attempt: the last content is what the partial parser read.
 func TestGenerateNeedsReviewBrokenJSON(t *testing.T) {
-	broken := `{"sms_text":"Merhaba {{first_name}}","email_subject":"Konu","email_body":"Gö`
+	broken := `{"sms_text_a_tr":"Merhaba {{first_name}}","email_subject_a_tr":"Konu","email_body_a_tr":"Gö`
 	f := &fakeStreamer{replies: []reply{{text: broken, stop: "end_turn"}, {text: broken, stop: "end_turn"}, {text: broken, stop: "end_turn"}}}
 	_, err := Generate(context.Background(), f, input(), func(Event) {})
 	var nr *ErrNeedsReview
 	if !errors.As(err, &nr) {
 		t.Fatalf("err = %v", err)
 	}
-	if nr.Last.SMSText != "Merhaba {{first_name}}" || nr.Last.EmailBody != "Gö" || nr.Last.DiscountPercent != nil {
+	got, ok := nr.Last.Find(oneSet[0])
+	if !ok || got.SMSText != "Merhaba {{first_name}}" || got.EmailBody != "Gö" || nr.Last.DiscountPercent != nil {
 		t.Fatalf("last = %+v", nr.Last)
 	}
 	if !hasCode(nr.Issues, "", CodeInvalidJSON) {
@@ -171,7 +199,7 @@ func TestGenerateNoRepairOn(t *testing.T) {
 			var r *ErrRefused
 			return errors.As(err, &r) && r.Reason == "no"
 		}},
-		{"max_tokens", reply{text: `{"sms_text":"a`, stop: "max_tokens"}, func(err error) bool { return errors.Is(err, ErrMaxTokens) }},
+		{"max_tokens", reply{text: `{"sms_text_a_tr":"a`, stop: "max_tokens"}, func(err error) bool { return errors.Is(err, ErrMaxTokens) }},
 		{"unknown stop", reply{text: "{}", stop: "pause_turn"}, func(err error) bool { return errors.Is(err, ErrUnexpectedStop) }},
 	}
 	for _, tc := range cases {
@@ -243,7 +271,7 @@ func TestGenerateNameBudgetFloor(t *testing.T) {
 }
 
 func TestOutputSchemaSubset(t *testing.T) {
-	b, err := json.Marshal(OutputSchema())
+	b, err := json.Marshal(OutputSchema(twoSets))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -253,7 +281,11 @@ func TestOutputSchemaSubset(t *testing.T) {
 			t.Errorf("schema uses %q", bad)
 		}
 	}
-	for _, f := range append(StreamFields, FieldDiscount) {
+	want := []string{FieldDiscount}
+	for _, f := range StreamFields(twoSets) {
+		want = append(want, f.Name)
+	}
+	for _, f := range want {
 		if !strings.Contains(s, `"`+f+`"`) {
 			t.Errorf("schema misses %q", f)
 		}
@@ -269,9 +301,17 @@ func equal(a, b Content) bool {
 		(a.DiscountPercent == nil || *a.DiscountPercent == *b.DiscountPercent)
 }
 
+// equalBundle reports whether the bundle has exactly one set, a/tr, with the texts and the discount of c.
+func equalBundle(b Bundle, c Content) bool {
+	if len(b.Sets) != 1 || b.Sets[0].Set() != oneSet[0] {
+		return false
+	}
+	return equal(b.Sets[0].Content(b.DiscountPercent), c)
+}
+
 // A null discount_percent in the model output decodes to nil and blocks.
 func TestGenerateNullDiscount(t *testing.T) {
-	text := `{"sms_text":"Merhaba %30","email_subject":"%30","email_body":"%30","discount_percent":null}`
+	text := `{"sms_text_a_tr":"Merhaba %30","email_subject_a_tr":"%30","email_body_a_tr":"%30","discount_percent":null}`
 	f := &fakeStreamer{replies: []reply{{text: text, stop: "end_turn"}, {text: text, stop: "end_turn"}, {text: text, stop: "end_turn"}}}
 	_, err := Generate(context.Background(), f, input(), func(Event) {})
 	var nr *ErrNeedsReview

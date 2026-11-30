@@ -1,7 +1,6 @@
 package content
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -44,8 +43,9 @@ func (e *ErrRefused) Error() string { return "content: model refused: " + e.Reas
 
 // ErrNeedsReview: the repair budget is used and the output is still invalid (D-05).
 // Last is the last output. Broken JSON gives the fields that the partial parser read and a nil discount.
+// A set with no field in the output is not in Last.
 type ErrNeedsReview struct {
-	Last   Content
+	Last   Bundle
 	Issues []Issue
 	Limits Limits
 }
@@ -63,6 +63,7 @@ type Input struct {
 	Brief    string
 	RuleText string // generated from the rule tree (D-03)
 	Feedback string // optional marketer feedback for a regeneration
+	Sets     []Set  // the sets to write: variants times languages (D-14)
 	Limits   Limits
 }
 
@@ -74,17 +75,20 @@ const (
 )
 
 // Event is one progress event. It is for the UX only (D-05).
+// Variant and Lang name the set of a field event (D-14).
 type Event struct {
 	Type    string
 	Attempt int
 	Field   string
+	Variant string
+	Lang    string
 	Text    string
 	Issues  []Issue
 }
 
 // Result is valid content. Limits are the effective limits (name budget floored at the fallback).
 type Result struct {
-	Content Content
+	Content Bundle
 	Limits  Limits
 }
 
@@ -103,19 +107,29 @@ func Generate(ctx context.Context, s Streamer, in Input, emit func(Event)) (Resu
 	if n := utf8.RuneCountInString(in.Feedback); n > MaxFeedbackRunes {
 		return Result{}, fmt.Errorf("content: feedback has %d characters, limit is %d", n, MaxFeedbackRunes)
 	}
+	if len(in.Sets) == 0 {
+		return Result{}, errors.New("content: no sets to write")
+	}
+	seen := map[Set]bool{}
+	for _, set := range in.Sets {
+		if !KnownSet(set) || seen[set] {
+			return Result{}, fmt.Errorf("content: bad set %q", set.String())
+		}
+		seen[set] = true
+	}
 	in.Limits = EffectiveLimits(in.Limits)
 	in.Limits.Brief = in.Brief
 
-	schema := OutputSchema()
+	schema := OutputSchema(in.Sets)
 	user := userPrompt(in)
-	var last Content
+	var last Bundle
 	var issues []Issue
 	for attempt := 1; attempt <= 1+maxRepairs; attempt++ {
 		emit(Event{Type: EventAttempt, Attempt: attempt})
-		p := NewParser()
+		p := NewParser(in.Sets)
 		onText := func(delta string) {
 			for _, u := range p.Feed(delta) {
-				emit(Event{Type: EventField, Attempt: attempt, Field: u.Field, Text: u.Text})
+				emit(Event{Type: EventField, Attempt: attempt, Field: u.Field, Variant: u.Variant, Lang: u.Lang, Text: u.Text})
 			}
 		}
 		text, stop, refusal, err := s.StreamJSON(ctx, CallName, systemPrompt, user, schema, effort, onText)
@@ -132,13 +146,13 @@ func Generate(ctx context.Context, s Streamer, in Input, emit func(Event)) (Resu
 			return Result{}, fmt.Errorf("%w: %q", ErrUnexpectedStop, stop)
 		}
 
-		c, derr := Decode(text)
+		c, derr := Decode(text, in.Sets)
 		if derr != nil {
-			last = partialContent(text)
+			last = partialBundle(text, in.Sets)
 			issues = []Issue{{Code: CodeInvalidJSON, Severity: Block, Message: "the answer is not valid JSON for the schema: " + derr.Error()}}
 		} else {
 			last = c
-			issues = Validate(c, in.Limits, FromLLM)
+			issues = ValidateSets(c, in.Sets, in.Limits, FromLLM)
 			if !HasBlock(issues) {
 				return Result{Content: c, Limits: in.Limits}, nil
 			}
@@ -153,44 +167,80 @@ func Generate(ctx context.Context, s Streamer, in Input, emit func(Event)) (Resu
 
 // EffectiveLimits floors the name budget at the fallback length (D-04).
 func EffectiveLimits(l Limits) Limits {
-	fb := utf8.RuneCountInString(FallbackName)
+	fb := max(utf8.RuneCountInString(FallbackFor(LangTR)), utf8.RuneCountInString(FallbackFor(LangEN)))
 	l.SMSNameRunes = max(l.SMSNameRunes, fb)
 	l.EmailNameRunes = max(l.EmailNameRunes, fb)
 	return l
 }
 
-// Decode reads the model output strictly: one object, known fields only.
-func Decode(text string) (Content, error) {
+// Decode reads the model output strictly: one object, the fields of the sets and discount_percent, nothing else.
+func Decode(text string, sets []Set) (Bundle, error) {
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(text), &raw); err != nil {
-		return Content{}, err
+		return Bundle{}, err
 	}
-	for _, f := range []string{FieldSMS, FieldSubject, FieldBody, FieldDiscount} {
-		if _, ok := raw[f]; !ok {
-			return Content{}, fmt.Errorf("field %s is missing", f)
+	fields := StreamFields(sets)
+	known := map[string]bool{FieldDiscount: true}
+	for _, f := range fields {
+		known[f.Name] = true
+	}
+	for name := range raw {
+		if !known[name] {
+			return Bundle{}, fmt.Errorf("unknown field %s", name)
 		}
 	}
-	dec := json.NewDecoder(bytes.NewReader([]byte(text)))
-	dec.DisallowUnknownFields()
-	var c Content
-	if err := dec.Decode(&c); err != nil {
-		return Content{}, err
+	if _, ok := raw[FieldDiscount]; !ok {
+		return Bundle{}, fmt.Errorf("field %s is missing", FieldDiscount)
 	}
-	return c, nil
+	var b Bundle
+	if err := json.Unmarshal(raw[FieldDiscount], &b.DiscountPercent); err != nil {
+		return Bundle{}, fmt.Errorf("field %s: %w", FieldDiscount, err)
+	}
+	for _, set := range sets {
+		t := SetTexts{Variant: set.Variant, Lang: set.Lang}
+		for _, dst := range []struct {
+			base string
+			to   *string
+		}{{FieldSMS, &t.SMSText}, {FieldSubject, &t.EmailSubject}, {FieldBody, &t.EmailBody}} {
+			name := FieldName(dst.base, set)
+			v, ok := raw[name]
+			if !ok {
+				return Bundle{}, fmt.Errorf("field %s is missing", name)
+			}
+			if err := json.Unmarshal(v, dst.to); err != nil {
+				return Bundle{}, fmt.Errorf("field %s: %w", name, err)
+			}
+		}
+		b.Sets = append(b.Sets, t)
+	}
+	return b, nil
 }
 
-// partialContent reads what it can from broken output, for needs_review.
-func partialContent(text string) Content {
-	var c Content
-	for _, u := range NewParser().Feed(text) {
+// partialBundle reads what it can from broken output, for needs_review.
+// A set with no field read is left out. The discount is nil.
+func partialBundle(text string, sets []Set) Bundle {
+	got := map[Set]*SetTexts{}
+	for _, u := range NewParser(sets).Feed(text) {
+		set := Set{Variant: u.Variant, Lang: u.Lang}
+		t := got[set]
+		if t == nil {
+			t = &SetTexts{Variant: u.Variant, Lang: u.Lang}
+			got[set] = t
+		}
 		switch u.Field {
 		case FieldSMS:
-			c.SMSText = u.Text
+			t.SMSText = u.Text
 		case FieldSubject:
-			c.EmailSubject = u.Text
+			t.EmailSubject = u.Text
 		case FieldBody:
-			c.EmailBody = u.Text
+			t.EmailBody = u.Text
 		}
 	}
-	return c
+	var b Bundle
+	for _, set := range sets {
+		if t := got[set]; t != nil {
+			b.Sets = append(b.Sets, *t)
+		}
+	}
+	return b
 }

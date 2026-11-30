@@ -34,13 +34,72 @@ func (s *scripted) StreamJSON(ctx context.Context, _, _, user string, _ map[stri
 	return text, "end_turn", "", nil
 }
 
+var (
+	setATR = content.Set{Variant: content.VariantA, Lang: content.LangTR}
+	setAEN = content.Set{Variant: content.VariantA, Lang: content.LangEN}
+	setBTR = content.Set{Variant: content.VariantB, Lang: content.LangTR}
+	setBEN = content.Set{Variant: content.VariantB, Lang: content.LangEN}
+)
+
+// goodContentEN is valid English content for the set a/en (D-15).
+func goodContentEN() content.Content {
+	return content.Content{
+		SMSText:         "Hi {{first_name}}, get 30% off today!",
+		EmailSubject:    "{{first_name}}, 30% off",
+		EmailBody:       "Hi {{first_name}},\nGet 30% off today.",
+		DiscountPercent: pct(30),
+		Lang:            content.LangEN,
+	}
+}
+
+// variantBEN is valid English content for the set b/en.
+func variantBEN() content.Content {
+	return content.Content{
+		SMSText:         "{{first_name}}, do not miss 30% off!",
+		EmailSubject:    "30% off is waiting, {{first_name}}",
+		EmailBody:       "Hi {{first_name}},\nThis offer ends soon. Get 30% off now.",
+		DiscountPercent: pct(30),
+		Lang:            content.LangEN,
+	}
+}
+
+// contentJSON is the model output for a campaign without A/B: the set a/tr with the texts of c, and a/en (D-14, D-15).
 func contentJSON(t *testing.T, c content.Content) string {
 	t.Helper()
-	b, err := json.Marshal(c)
+	return setsJSON(t, c.DiscountPercent, map[content.Set]content.Content{setATR: c, setAEN: goodContentEN()})
+}
+
+// setsJSON is the model output for the sets in the fixed table order.
+func setsJSON(t *testing.T, discount *int, texts map[content.Set]content.Content) string {
+	t.Helper()
+	out := map[string]any{content.FieldDiscount: discount}
+	for set, c := range texts {
+		out[content.FieldName(content.FieldSMS, set)] = c.SMSText
+		out[content.FieldName(content.FieldSubject, set)] = c.EmailSubject
+		out[content.FieldName(content.FieldBody, set)] = c.EmailBody
+	}
+	b, err := json.Marshal(out)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+func texts(set content.Set, c content.Content) content.SetTexts {
+	return content.SetTexts{Variant: set.Variant, Lang: set.Lang, SMSText: c.SMSText, EmailSubject: c.EmailSubject, EmailBody: c.EmailBody}
+}
+
+// oneSetEdit is a human edit for a campaign without A/B: the Turkish texts of variant a and the English ones (D-15).
+func oneSetEdit(sms, subject, body string, discount int) campaign.Edit {
+	return campaign.Edit{DiscountPercent: discount, Sets: []content.SetTexts{
+		texts(setATR, content.Content{SMSText: sms, EmailSubject: subject, EmailBody: body}),
+		texts(setAEN, goodContentEN())}}
+}
+
+// abEdit is a human edit of both variants in both languages. The Turkish texts are a and b.
+func abEdit(a, b content.Content, discount int) campaign.Edit {
+	return campaign.Edit{DiscountPercent: discount, Sets: []content.SetTexts{
+		texts(setATR, a), texts(setAEN, goodContentEN()), texts(setBTR, b), texts(setBEN, variantBEN())}}
 }
 
 func goodContent() content.Content {
@@ -54,8 +113,21 @@ func goodContent() content.Content {
 
 func pct(n int) *int { return &n }
 
-func sameContent(a *content.Content, b content.Content) bool {
-	if a == nil || a.SMSText != b.SMSText || a.EmailSubject != b.EmailSubject || a.EmailBody != b.EmailBody {
+// sameContent reports whether the view has the set a/tr with the texts and the discount of b.
+func sameContent(a *campaign.ContentView, b content.Content) bool {
+	if a == nil {
+		return false
+	}
+	var t *campaign.SetView
+	for i := range a.Sets {
+		if a.Sets[i].Variant == content.VariantA && a.Sets[i].Lang == content.LangTR {
+			t = &a.Sets[i]
+		}
+	}
+	if t == nil {
+		return false
+	}
+	if t.SMSText != b.SMSText || t.EmailSubject != b.EmailSubject || t.EmailBody != b.EmailBody {
 		return false
 	}
 	if a.DiscountPercent == nil || b.DiscountPercent == nil {
@@ -183,12 +255,7 @@ func TestCampaignNeedsReviewThenHumanEdit(t *testing.T) {
 	}
 
 	// Human edit with another percentage: warning only, status draft, source human.
-	edited, err := s.EditContent(context.Background(), v.ID, got.Version, campaign.Edit{
-		SMSText:         "Merhaba {{first_name}}, %30 indirim ve %100 memnuniyet!",
-		EmailSubject:    "%30 indirim",
-		EmailBody:       "Merhaba {{first_name}}, %30 indirim.",
-		DiscountPercent: 30,
-	})
+	edited, err := s.EditContent(context.Background(), v.ID, got.Version, oneSetEdit("Merhaba {{first_name}}, %30 indirim ve %100 memnuniyet!", "%30 indirim", "Merhaba {{first_name}}, %30 indirim.", 30))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,9 +270,7 @@ func TestCampaignNeedsReviewThenHumanEdit(t *testing.T) {
 	}
 
 	// A human edit with a blocking issue moves the campaign to needs_review.
-	blocked, err := s.EditContent(context.Background(), v.ID, edited.Version, campaign.Edit{
-		SMSText: "Merhaba {{last_name}}", EmailSubject: "Konu %30", EmailBody: "Gövde", DiscountPercent: 30,
-	})
+	blocked, err := s.EditContent(context.Background(), v.ID, edited.Version, oneSetEdit("Merhaba {{last_name}}", "Konu %30", "Gövde", 30))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +308,7 @@ func TestCampaignVersionAndStatusGuards(t *testing.T) {
 	if len(fake.users) != 0 {
 		t.Fatal("a stale request must not call the LLM")
 	}
-	edit := campaign.Edit{SMSText: "Merhaba %30", EmailSubject: "%30", EmailBody: "%30", DiscountPercent: 30}
+	edit := oneSetEdit("Merhaba %30", "%30", "%30", 30)
 	if _, err := s.EditContent(ctx, v.ID, v.Version+1, edit); !errors.Is(err, campaign.ErrConflict) {
 		t.Fatalf("err = %v", err)
 	}
@@ -323,8 +388,7 @@ func TestCampaignHumanEditFixesDiscount(t *testing.T) {
 	}
 
 	// Human keeps %50: warning only.
-	keep, err := s.EditContent(context.Background(), v.ID, got.Version, campaign.Edit{
-		SMSText: invented.SMSText, EmailSubject: invented.EmailSubject, EmailBody: invented.EmailBody, DiscountPercent: 50})
+	keep, err := s.EditContent(context.Background(), v.ID, got.Version, oneSetEdit(invented.SMSText, invented.EmailSubject, invented.EmailBody, 50))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -337,8 +401,7 @@ func TestCampaignHumanEditFixesDiscount(t *testing.T) {
 	}
 
 	// Human fixes text and field to %30: no issue.
-	fixed, err := s.EditContent(context.Background(), v.ID, keep.Version, campaign.Edit{
-		SMSText: "Merhaba {{first_name}}, %30 indirim!", EmailSubject: "%30 indirim", EmailBody: "Merhaba, %30 indirim.", DiscountPercent: 30})
+	fixed, err := s.EditContent(context.Background(), v.ID, keep.Version, oneSetEdit("Merhaba {{first_name}}, %30 indirim!", "%30 indirim", "Merhaba, %30 indirim.", 30))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -347,8 +410,7 @@ func TestCampaignHumanEditFixesDiscount(t *testing.T) {
 	}
 
 	// Out of range: rejected, nothing saved.
-	if _, err := s.EditContent(context.Background(), v.ID, fixed.Version, campaign.Edit{
-		SMSText: "a %30", EmailSubject: "b", EmailBody: "c", DiscountPercent: 101}); !errors.Is(err, campaign.ErrInvalidDiscount) {
+	if _, err := s.EditContent(context.Background(), v.ID, fixed.Version, oneSetEdit("a %30", "b", "c", 101)); !errors.Is(err, campaign.ErrInvalidDiscount) {
 		t.Fatalf("err = %v", err)
 	}
 }

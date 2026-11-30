@@ -135,7 +135,7 @@ func TestConcurrentApproveAndEdit(t *testing.T) {
 	for round := 0; round < rounds; round++ {
 		v, exp := concurrentDraft(t, pool, s)
 		g := goodContent()
-		edited := campaign.Edit{SMSText: g.SMSText + "!", EmailSubject: g.EmailSubject, EmailBody: g.EmailBody, DiscountPercent: 30}
+		edited := oneSetEdit(g.SMSText+"!", g.EmailSubject, g.EmailBody, 30)
 
 		var calls []func() error
 		isApprove := make([]bool, 0, 2*each)
@@ -163,7 +163,7 @@ func TestConcurrentApproveAndEdit(t *testing.T) {
 		if isApprove[winner] {
 			approveWins++
 			assertApproved(t, pool, v, exp)
-			if got := poolString(t, pool, `SELECT sms_text FROM campaigns WHERE id = $1`, v.ID); got != g.SMSText {
+			if got := poolString(t, pool, `SELECT sms_text FROM campaign_contents WHERE campaign_id = $1 AND variant = 'a' AND lang = 'tr'`, v.ID); got != g.SMSText {
 				t.Fatalf("round %d: approve won, sms_text = %q, want the approved text", round, got)
 			}
 			continue
@@ -172,7 +172,7 @@ func TestConcurrentApproveAndEdit(t *testing.T) {
 		if got := poolString(t, pool, `SELECT status FROM campaigns WHERE id = $1`, v.ID); got != campaign.StatusDraft {
 			t.Fatalf("round %d: edit won, status = %q", round, got)
 		}
-		if got := poolString(t, pool, `SELECT sms_text FROM campaigns WHERE id = $1`, v.ID); got != edited.SMSText {
+		if got := poolString(t, pool, `SELECT sms_text FROM campaign_contents WHERE campaign_id = $1 AND variant = 'a' AND lang = 'tr'`, v.ID); got != edited.Sets[0].SMSText {
 			t.Fatalf("round %d: edit won, sms_text = %q", round, got)
 		}
 		if got := poolVersion(t, pool, v.ID); got != v.Version+1 {

@@ -53,9 +53,13 @@ type Warning struct {
 }
 
 // ApproveResult is the approved campaign and the warnings of the approval.
+// Variants holds the row counts per variant and channel, read in the same transaction (D-14).
 type ApproveResult struct {
-	Campaign View      `json:"campaign"`
-	Warnings []Warning `json:"warnings"`
+	Campaign View                     `json:"campaign"`
+	Warnings []Warning                `json:"warnings"`
+	Variants []delivery.VariantCounts `json:"variants"`
+	// Languages holds the row counts per language and channel, read in the same transaction (D-15).
+	Languages []delivery.LangCounts `json:"languages"`
 }
 
 // lockAt locks the campaign row and checks the version the caller saw (D-06).
@@ -94,7 +98,7 @@ func (s *Service) Approve(ctx context.Context, id int64, version int32, expected
 		if row.Status != StatusDraft {
 			return ErrNotApprovable
 		}
-		if !row.SmsText.Valid || !row.ContentSource.Valid {
+		if !row.ContentSource.Valid {
 			return ErrNoContent
 		}
 		rule, err := decodeRule(row)
@@ -113,7 +117,12 @@ func (s *Service) Approve(ctx context.Context, id int64, version int32, expected
 		if err != nil {
 			return err
 		}
-		if issues := content.Validate(contentOf(row), lim, mode); content.HasBlock(issues) {
+		b, err := inTx.bundleOf(ctx, row)
+		if err != nil {
+			return err
+		}
+		// A required set that is missing blocks here with missing_set (D-14).
+		if issues := content.ValidateSets(b, content.RequiredSets(row.AbEnabled), lim, mode); content.HasBlock(issues) {
 			return &BlockedError{Issues: issues}
 		}
 
@@ -121,7 +130,7 @@ func (s *Service) Approve(ctx context.Context, id int64, version int32, expected
 		if err != nil {
 			return fmt.Errorf("campaign: compile rule: %w", err)
 		}
-		actual, err := delivery.CreateRows(ctx, tx, id, startAt, frag)
+		actual, err := delivery.CreateRows(ctx, tx, id, startAt, row.AbEnabled, frag)
 		if err != nil {
 			return err
 		}
@@ -154,7 +163,15 @@ func (s *Service) Approve(ctx context.Context, id int64, version int32, expected
 		if err != nil {
 			return err
 		}
-		res = ApproveResult{Campaign: v, Warnings: []Warning{}}
+		variants, err := delivery.CountByVariant(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		languages, err := delivery.CountByLang(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		res = ApproveResult{Campaign: v, Warnings: []Warning{}, Variants: variants, Languages: languages}
 		if actual.SMS == 0 {
 			res.Warnings = append(res.Warnings, Warning{Code: WarnChannelEmpty, Channel: delivery.SMS})
 		}

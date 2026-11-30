@@ -135,6 +135,7 @@ func TestAPIContentStreamsTextDelta(t *testing.T) {
 			in := content.Input{
 				Brief:    "Son 30 günde sepetine ürün ekleyip alışveriş yapmayan İstanbul'daki kullanıcılara %30 indirim hatırlatması gönder. Samimi ama kısa olsun.",
 				RuleText: "son 30 günde sepete ürün ekleyip sonra satın almayan ve İstanbul'da yaşayan",
+				Sets:     content.RequiredSets(false),
 				Limits:   content.Limits{SMSNameRunes: 29, EmailNameRunes: 29},
 			}
 			fields := 0
@@ -153,12 +154,7 @@ func TestAPIContentStreamsTextDelta(t *testing.T) {
 				// A 400 about the schema shows here with the API message.
 				t.Fatalf("Generate: %v", err)
 			default:
-				c := res.Content
-				discount := "nil"
-				if c.DiscountPercent != nil {
-					discount = fmt.Sprint(*c.DiscountPercent)
-				}
-				t.Logf("discount_percent=%s\nsms: %s\nsubject: %s\nbody:\n%s", discount, c.SMSText, c.EmailSubject, c.EmailBody)
+				logBundle(t, res.Content)
 			}
 			if len(s.deltas) == 0 || s.deltas[0] < 2 {
 				t.Fatalf("first call had %v text deltas, want more than 1", s.deltas)
@@ -166,11 +162,75 @@ func TestAPIContentStreamsTextDelta(t *testing.T) {
 			if s.stops[0] != "end_turn" {
 				t.Fatalf("stop_reason = %q", s.stops[0])
 			}
-			if _, err := content.Decode(s.texts[0]); err != nil {
+			if _, err := content.Decode(s.texts[0], in.Sets); err != nil {
 				t.Fatalf("joined text_delta does not decode: %v\n%s", err, s.texts[0])
 			}
 			if fields < 3 {
 				t.Fatalf("field events = %d, the partial parser saw no stream", fields)
+			}
+		})
+	}
+}
+
+func logBundle(t *testing.T, b content.Bundle) {
+	t.Helper()
+	discount := "nil"
+	if b.DiscountPercent != nil {
+		discount = fmt.Sprint(*b.DiscountPercent)
+	}
+	t.Logf("discount_percent=%s", discount)
+	for _, c := range b.Sets {
+		t.Logf("set %s/%s\nsms: %s\nsubject: %s\nbody:\n%s", c.Variant, c.Lang, c.SMSText, c.EmailSubject, c.EmailBody)
+	}
+}
+
+// D-14, D-15: the A/B schema has 12 text fields (2 variants times 2 languages times 3) and discount_percent.
+// The API must accept it and stream it as text_delta. The log has the latency for README ("LLM latency").
+// The owner runs this test (make test-api). It spends tokens.
+func TestAPIContentABStreamsTextDelta(t *testing.T) {
+	key := apiKey(t)
+	for _, model := range []string{"claude-sonnet-5-5", "claude-opus-5-5"} {
+		t.Run(model, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+			defer cancel()
+			s := &streamCounter{inner: llm.NewAnthropic(key, model, "")}
+			in := content.Input{
+				Brief:    "Son 30 günde sepetine ürün ekleyip alışveriş yapmayan İstanbul'daki kullanıcılara %30 indirim hatırlatması gönder. Samimi ama kısa olsun.",
+				RuleText: "son 30 günde sepete ürün ekleyip sonra satın almayan ve İstanbul'da yaşayan",
+				Sets:     content.RequiredSets(true),
+				Limits:   content.Limits{SMSNameRunes: 29, EmailNameRunes: 29},
+			}
+			seen := map[string]bool{}
+			start := time.Now()
+			res, err := content.Generate(ctx, s, in, func(e content.Event) {
+				if e.Type == content.EventField {
+					seen[content.FieldName(e.Field, content.Set{Variant: e.Variant, Lang: e.Lang})] = true
+				}
+			})
+			t.Logf("calls=%d deltas=%v first_delta=%v stops=%v fields streamed=%d time=%s", len(s.deltas), s.deltas, s.firsts, s.stops, len(seen), time.Since(start))
+			var nr *content.ErrNeedsReview
+			switch {
+			case errors.As(err, &nr):
+				t.Logf("needs_review (not a failure of this test): %v", nr)
+			case err != nil:
+				t.Fatalf("Generate: %v", err) // a 400 about the schema shows here with the API message
+			default:
+				logBundle(t, res.Content)
+				if len(res.Content.Sets) != 4 {
+					t.Fatalf("sets = %d, want 4", len(res.Content.Sets))
+				}
+			}
+			if len(s.deltas) == 0 || s.deltas[0] < 2 {
+				t.Fatalf("first call had %v text deltas, want more than 1", s.deltas)
+			}
+			if s.stops[0] != "end_turn" {
+				t.Fatalf("stop_reason = %q", s.stops[0])
+			}
+			if _, err := content.Decode(s.texts[0], in.Sets); err != nil {
+				t.Fatalf("joined text_delta does not decode: %v\n%s", err, s.texts[0])
+			}
+			if len(seen) < 12 {
+				t.Fatalf("streamed fields = %d, want all 12 text fields", len(seen))
 			}
 		})
 	}

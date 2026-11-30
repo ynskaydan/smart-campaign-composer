@@ -24,6 +24,7 @@ type Campaigns interface {
 	CheckEditable(ctx context.Context, id int64, version int32) error
 	GenerateContent(ctx context.Context, id int64, version int32, feedback string, emit func(content.Event)) (campaign.View, error)
 	EditContent(ctx context.Context, id int64, version int32, e campaign.Edit) (campaign.View, error)
+	SaveSettings(ctx context.Context, id int64, version int32, abEnabled bool) (campaign.View, error)
 	Approve(ctx context.Context, id int64, version int32, expected delivery.Counts, scheduledLocal string) (campaign.ApproveResult, error)
 	Cancel(ctx context.Context, id int64, version int32) (campaign.View, error)
 }
@@ -39,11 +40,14 @@ type generateContentRequest struct {
 }
 
 type editContentRequest struct {
-	Version         *int32 `json:"version"`
-	SMSText         string `json:"sms_text"`
-	EmailSubject    string `json:"email_subject"`
-	EmailBody       string `json:"email_body"`
-	DiscountPercent *int   `json:"discount_percent"`
+	Version         *int32             `json:"version"`
+	DiscountPercent *int               `json:"discount_percent"`
+	Sets            []content.SetTexts `json:"sets"`
+}
+
+type settingsRequest struct {
+	Version   *int32 `json:"version"`
+	ABEnabled *bool  `json:"ab_enabled"`
 }
 
 // POST /api/campaigns. The rule comes from the client. The service validates it again (owner rule).
@@ -133,7 +137,7 @@ func (s *server) generateContent(w http.ResponseWriter, r *http.Request) {
 		case content.EventAttempt:
 			send(e.Type, map[string]any{"attempt": e.Attempt})
 		case content.EventField:
-			send(e.Type, map[string]any{"attempt": e.Attempt, "field": e.Field, "text": e.Text})
+			send(e.Type, map[string]any{"attempt": e.Attempt, "field": e.Field, "variant": e.Variant, "lang": e.Lang, "text": e.Text})
 		case content.EventIssues:
 			send(e.Type, map[string]any{"attempt": e.Attempt, "issues": e.Issues})
 		}
@@ -169,19 +173,43 @@ func (s *server) editContent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req editContentRequest
-	if err := decodeBody(w, r, &req); err != nil || req.Version == nil || req.DiscountPercent == nil {
+	if err := decodeBody(w, r, &req); err != nil || req.Version == nil || req.DiscountPercent == nil || req.Sets == nil {
 		badBody(w)
 		return
 	}
 	v, err := s.Campaigns.EditContent(r.Context(), id, *req.Version, campaign.Edit{
-		SMSText: req.SMSText, EmailSubject: req.EmailSubject, EmailBody: req.EmailBody, DiscountPercent: *req.DiscountPercent,
+		Sets: req.Sets, DiscountPercent: *req.DiscountPercent,
 	})
 	if errors.Is(err, campaign.ErrInvalidDiscount) {
 		writeError(w, http.StatusUnprocessableEntity, "invalid_discount", "İndirim oranı 0 ile 100 arasında olmalı.")
 		return
 	}
+	if errors.Is(err, campaign.ErrInvalidSets) {
+		writeError(w, http.StatusUnprocessableEntity, "invalid_sets", "Geçersiz içerik seti.")
+		return
+	}
 	if err != nil {
 		campaignError(w, "edit content", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, v)
+}
+
+// PUT /api/campaigns/{id}/settings. ab_enabled: a fixed 50/50 split of variant a and b (D-14).
+// D-06 guard: version, draft or needs_review. The stored sets stay. A missing required set blocks the approval.
+func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
+	id, ok := campaignID(w, r)
+	if !ok {
+		return
+	}
+	var req settingsRequest
+	if err := decodeBody(w, r, &req); err != nil || req.Version == nil || req.ABEnabled == nil {
+		badBody(w)
+		return
+	}
+	v, err := s.Campaigns.SaveSettings(r.Context(), id, *req.Version, *req.ABEnabled)
+	if err != nil {
+		campaignError(w, "save settings", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, v)

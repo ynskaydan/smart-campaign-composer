@@ -92,7 +92,7 @@ func TestCreateRowsMatchesAudience(t *testing.T) {
 	r := rule(cityRule("konya"))
 	preview := counts(t, tx, r)
 	cid := newCampaignRow(t, tx)
-	got, err := delivery.CreateRows(ctx, tx, cid, time.Time{}, fragRows(t, r))
+	got, err := delivery.CreateRows(ctx, tx, cid, time.Time{}, false, fragRows(t, r))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +124,7 @@ func TestCreateRowsPlaceholdersStartAfterCampaignID(t *testing.T) {
 	newUser(t, tx, "C", "ankara")
 	r := rule(cityRule("konya"), notBought(30))
 	cid := newCampaignRow(t, tx)
-	got, err := delivery.CreateRows(context.Background(), tx, cid, time.Time{}, fragRows(t, r))
+	got, err := delivery.CreateRows(context.Background(), tx, cid, time.Time{}, false, fragRows(t, r))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,14 +139,14 @@ func TestCreateRowsTwiceFails(t *testing.T) {
 	newUser(t, tx, "A", "konya")
 	cid := newCampaignRow(t, tx)
 	f := fragRows(t, rule(cityRule("konya")))
-	if _, err := delivery.CreateRows(ctx, tx, cid, time.Time{}, f); err != nil {
+	if _, err := delivery.CreateRows(ctx, tx, cid, time.Time{}, false, f); err != nil {
 		t.Fatal(err)
 	}
 	sub, err := tx.Begin(ctx) // a failed statement aborts the transaction, so use a savepoint
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := delivery.CreateRows(ctx, sub, cid, time.Time{}, f); err == nil {
+	if _, err := delivery.CreateRows(ctx, sub, cid, time.Time{}, false, f); err == nil {
 		t.Fatal("second CreateRows must fail")
 	}
 	_ = sub.Rollback(ctx)
@@ -158,7 +158,7 @@ func TestCreateRowsTwiceFails(t *testing.T) {
 func TestCreateRowsEmptyAudience(t *testing.T) {
 	tx := beginTx(t)
 	cid := newCampaignRow(t, tx)
-	got, err := delivery.CreateRows(context.Background(), tx, cid, time.Time{}, fragRows(t, rule(cityRule("konya"))))
+	got, err := delivery.CreateRows(context.Background(), tx, cid, time.Time{}, false, fragRows(t, rule(cityRule("konya"))))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,10 +183,10 @@ func TestCancelPending(t *testing.T) {
 	cid := newCampaignRow(t, tx)
 	other := newCampaignRow(t, tx)
 	f := fragRows(t, rule(cityRule("konya")))
-	if _, err := delivery.CreateRows(ctx, tx, cid, time.Time{}, f); err != nil {
+	if _, err := delivery.CreateRows(ctx, tx, cid, time.Time{}, false, f); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := delivery.CreateRows(ctx, tx, other, time.Time{}, f); err != nil {
+	if _, err := delivery.CreateRows(ctx, tx, other, time.Time{}, false, f); err != nil {
 		t.Fatal(err)
 	}
 	setStatus(t, tx, cid, a, "sms", "in_flight")
@@ -208,11 +208,11 @@ func TestCancelPending(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]int{"in_flight": 1, "sent": 1, "failed": 1, "skipped": 1, "cancelled": 2}
-	if !reflect.DeepEqual(got, want) {
+	if !reflect.DeepEqual(got.ByStatus, want) {
 		t.Fatalf("stats = %v, want %v", got, want)
 	}
 	// The other campaign is untouched.
-	if o, _ := delivery.Stats(ctx, tx, other); !reflect.DeepEqual(o, map[string]int{"pending": 6}) {
+	if o, _ := delivery.Stats(ctx, tx, other); !reflect.DeepEqual(o.ByStatus, map[string]int{"pending": 6}) {
 		t.Fatalf("other campaign stats = %v", o)
 	}
 }
@@ -225,10 +225,10 @@ func TestStats(t *testing.T) {
 	cid := newCampaignRow(t, tx)
 
 	empty, err := delivery.Stats(ctx, tx, cid)
-	if err != nil || empty == nil || len(empty) != 0 {
+	if err != nil || empty.ByStatus == nil || len(empty.ByStatus) != 0 || empty.ByVariant == nil {
 		t.Fatalf("empty stats = %v, %v (want an empty map, not nil)", empty, err)
 	}
-	if _, err := delivery.CreateRows(ctx, tx, cid, time.Time{}, fragRows(t, rule(cityRule("konya")))); err != nil {
+	if _, err := delivery.CreateRows(ctx, tx, cid, time.Time{}, false, fragRows(t, rule(cityRule("konya")))); err != nil {
 		t.Fatal(err)
 	}
 	setStatus(t, tx, cid, a, "sms", "sent")
@@ -237,7 +237,7 @@ func TestStats(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := map[string]int{"pending": 2, "sent": 2}; !reflect.DeepEqual(got, want) {
+	if want := map[string]int{"pending": 2, "sent": 2}; !reflect.DeepEqual(got.ByStatus, want) {
 		t.Fatalf("stats = %v, want %v", got, want)
 	}
 }

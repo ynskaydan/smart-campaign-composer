@@ -46,6 +46,7 @@ type Recipient struct {
 	UserID    int64
 	Recipient string // phone_e164 for SMS, email_norm for email
 	FirstName string
+	Lang      string // language of the kept user (D-15)
 }
 
 // Querier is satisfied by pgx.Tx and by the pool.
@@ -72,8 +73,8 @@ var channelSpecs = map[Channel]channelSpec{
 //     A missing consent row is no consent.
 //   - Blocked: if any user of the group (same key) is opted out on the channel, the recipient is dropped.
 //     The group has all users, not only matching ones.
-//   - Kept user: the lowest user id among the candidates. Its first_name is used.
-const audienceTemplate = `SELECT DISTINCT ON ({col}) u.id AS user_id, {col} AS recipient, u.first_name
+//   - Kept user: the lowest user id among the candidates. Its first_name and its language are used (D-15).
+const audienceTemplate = `SELECT DISTINCT ON ({col}) u.id AS user_id, {col} AS recipient, u.first_name, u.language AS lang
 FROM users u
 JOIN consents c ON c.user_id = u.id AND c.channel = {ch} AND c.status = 'opted_in'
 WHERE {col} IS NOT NULL

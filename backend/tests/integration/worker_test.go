@@ -216,12 +216,16 @@ func newFixture(t *testing.T, n int, withEmail bool) *fixture {
 		t.Fatal(err)
 	}
 	fx := &fixture{pool: pool}
-	if err := pool.QueryRow(ctx, `INSERT INTO campaigns (brief, segment_rule, status, version, sms_text, email_subject, email_body, discount_percent, content_source)
-		VALUES ('b', '{}', 'approved', 2, 'Merhaba {{first_name}} %30', 'Konu {{first_name}}', 'Selam {{first_name}}', 30, 'human') RETURNING id`).Scan(&fx.cid); err != nil {
+	if err := pool.QueryRow(ctx, `INSERT INTO campaigns (brief, segment_rule, status, version, discount_percent, content_source)
+		VALUES ('b', '{}', 'approved', 2, 30, 'human') RETURNING id`).Scan(&fx.cid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO campaign_contents (campaign_id, variant, lang, sms_text, email_subject, email_body)
+		VALUES ($1, 'a', 'tr', 'Merhaba {{first_name}} %30', 'Konu {{first_name}}', 'Selam {{first_name}}')`, fx.cid); err != nil {
 		t.Fatal(err)
 	}
 	err = platform.WithTx(ctx, pool, func(tx pgx.Tx) error {
-		_, err := delivery.CreateRows(ctx, tx, fx.cid, time.Time{}, fragRows(t, konyaRule()))
+		_, err := delivery.CreateRows(ctx, tx, fx.cid, time.Time{}, false, fragRows(t, konyaRule()))
 		return err
 	})
 	if err != nil {
@@ -252,7 +256,7 @@ func (f *fixture) stats(t *testing.T) map[string]int {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return s
+	return s.ByStatus
 }
 
 func (f *fixture) rowID(t *testing.T, user int64, ch string) int64 {

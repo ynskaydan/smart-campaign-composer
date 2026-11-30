@@ -803,6 +803,98 @@ D-06 freezes the audience at approval and checks `expected_sms` and `expected_em
 
 ---
 
+## D-14 A/B variants
+
+**Status:** Accepted.
+
+### Context
+`docs/case.md` lists A/B variants as a bonus. The marketer tests two versions of the content on two halves of the audience.
+D-05 has one content set for each campaign. D-07 has one row for each recipient and channel. D-06 freezes the rows at approval.
+
+### Options
+- Keep the content columns on `campaigns`. Add a second set of columns for variant B.
+- Move the content to a table with one row for each (variant, language). The number of sets can grow.
+- Let the marketer choose the split percent.
+- Fixed 50/50 split.
+
+### Decision
+- **Table `campaign_contents`.** Primary key `(campaign_id, variant, lang)`. Columns `sms_text`, `email_subject`, `email_body`. The columns of `campaigns` are dropped. A copy migration gives each campaign with content one row `(a, tr)`. `discount_percent` and `content_source` stay on `campaigns`: one fact for all sets (D-05).
+- **`campaigns.ab_enabled`.** `false`: every row is variant `a`. `true`: fixed 50/50. The marketer sets no percent. `PUT …/settings` changes it with the D-06 guard (`version`, `draft` or `needs_review`, `version + 1`). The status does not change.
+- **Assignment.** The fan-out insert of D-07 adds one fixed SQL expression. `md5(campaign_id:user_id)`, first 8 hex digits as a number, even gives `a`, odd gives `b`. Only `$n` values change. There is no random value, so a repeat gives the same split. The same user gets the same variant on SMS and email. The variant is the one of the kept user of the dedupe group (D-07).
+- **The split is not exact.** The hash gives about 50/50. The counts can differ a little.
+- **Idempotency and counts.** The key does not change (D-07). `expected_sms` and `expected_email` stay per channel (D-06). The approval result adds `variants`: counts per variant and channel. It reads them from `deliveries` in the same transaction. There is no second audience query.
+- **Content generation.** One call writes all required sets. The schema is a flat object of strings. The names come from a fixed table (`sms_text_a_tr`, …) plus `discount_percent`. It uses no keyword that the API rejects (D-05). Variant B uses a different angle. The facts and the discount stay the same.
+- **Validation.** `Validate` runs for each set. The rules do not change. An issue carries `variant` and `lang`. The repair prompt names the set of each issue. Maximum 2 repairs (D-05). `discount_percent` is one fact: its issues come once, without a set.
+- **Required sets.** Without A/B: `a`. With A/B: `a` and `b`. A required set that has no texts blocks the approval with `422 blocked` and the code `missing_set`. Stored sets that are not required stay in the table. They are not shown and not sent. A content save replaces all sets in one transaction.
+- **Worker.** The worker picks the set with `deliveries.variant`. A missing set is a permanent failure with `last_error = "no content set"`. Approval validation makes this case impossible.
+- **Dashboard.** `Stats` groups by `status, variant`. The snapshot adds `by_variant`. The total does not change. There is no new Prometheus label (D-09).
+
+### Why
+- A table with a set key can hold more languages later without a new column.
+- A fixed expression in the insert keeps D-07: one audience function and one transaction.
+- A hash is repeatable and needs no state. A fixed split removes a control that needs validation and an explanation.
+- One call for all sets keeps the facts and the discount equal in both variants.
+
+### Consequences
+- **Known limitation.** There is no engagement data. The mock provider has no opens or clicks. The dashboard shows delivery counts only. There is no winner selection.
+- The split is not exact. A small campaign can have an uneven split.
+- A call with two variants writes more text. Measured with `make test-api` (owner run, 2026-11-30, README "LLM latency"). 6 texts (variant a in two languages): Sonnet 5.5 first text delta 2.2 s, full stream 4.8 s. Opus 5.5 1.5 s and 4.8 s. 12 texts (A/B): Sonnet 5.5 2.9 s and 8.7 s. Opus 5.5 7.2 s and 13.6 s.
+- Counts per variant come after the approval (approval result and live screen). The approval screen shows the previews of each variant and a note. It cannot show the counts before, because the rows do not exist yet.
+- Turning A/B on for a campaign that has content for `a` only needs a new generation or a manual edit of `b`.
+- The old migration data is kept: each campaign with content has the set `(a, tr)`.
+
+### AI contribution
+- AI proposed the table, the hash assignment, the flat schema with a fixed name table and the `missing_set` code.
+- The owner chose the fixed 50/50 split (changed on 2026-11-30 from a percent set by the marketer), the full matrix of sets and the deterministic assignment.
+
+---
+
+## D-15 Content in the language of the user
+
+**Status:** Accepted.
+
+### Context
+`docs/case.md` lists content in the language of the user as a bonus. D-14 added the table `campaign_contents` with a language column. D-04 and D-05 fix the Turkish rules: the fallback name and the discount formats.
+
+### Options
+- Detect the language of a user from the text or the city.
+- Store the language on the user. Write one set of texts for each language.
+- Generate the language that the audience needs at generation time.
+- Always require both languages.
+
+### Decision
+- **Languages:** `tr` and `en`. `users.language` and `deliveries.lang` are `text NOT NULL DEFAULT 'tr'` with a CHECK. An old row is Turkish.
+- **Audience.** The audience query selects `u.language` of the kept user (D-07: lowest `user_id` of the dedupe group). The fan-out writes it to `deliveries.lang`. There is still one audience function.
+- **Required sets.** Always `tr` and `en`, for variant `a` and, with A/B, for `b`: 2 or 4 sets. The audience can change between generation and approval, so a fixed list avoids a race. A language with 0 recipients sends nothing. A missing set blocks the approval with `missing_set` (D-14).
+- **One call.** With A/B: 4 sets of 3 fields, 12 strings, in one call. The prompt says to write each set in the language of its field suffix. The brief stays data.
+- **Validation for each language.** `tr`: `%30`, `30%`, `yüzde 30` (D-05, no change). `en`: `30%` and `30 percent`. Detection also finds the word `percent` after a number. A found value in a format of the other language is `percent_format`. The severity rules of D-05 do not change: block from the LLM, warning from a human.
+- **`lang_mismatch`.** An `en` text has `ş ğ ı İ` (or `Ş Ğ`) outside `{{first_name}}`. It is a heuristic and a warning in both modes. It never blocks.
+- **Fallback name.** `tr` "Müşterimiz", `en` "Customer". The name budget for the length check is the longest of both fallbacks (D-04). The SMS estimate does not change. A Turkish name in an English SMS can force UCS-2. The existing warning covers it.
+- **Worker.** It picks the set with (`variant`, `lang`) of the row and renders the fallback name of that language. A missing set is a permanent failure with `last_error = "no content set"`. No text of another language goes to the user.
+- **Dashboard.** `Stats` groups by `status, variant, lang`. The snapshot adds `by_lang`. The approval result adds `languages`: counts per language and channel, read in the same transaction as the rows.
+- **Seed.** About 15 % of the users get `en` and an English first name. The draw uses its own seeded generator after all other data, so the other seed data does not change. An old volume has only `tr` users: the README tells the owner to run `docker compose down -v`.
+
+### Why
+- A stored language is simple, repeatable and visible. No guess from a text.
+- A fixed list of required sets keeps the approval check independent of the audience of the moment.
+- One call keeps the facts and the discount equal in all sets.
+
+### Consequences
+- **Known limitation.** The language is a profile field. A user with a wrong profile language gets the wrong text. There is no per-message language choice.
+- A dedupe group with mixed languages gets the language of the kept user. The other user of the group gets nothing on that channel anyway (D-07).
+- **One call is enough.** The generation writes 12 strings with A/B in one call. Measured (owner run of `make test-api`, 2026-11-30): Sonnet 5.5 first text delta 2.9 s, full stream 8.7 s. Opus 5.5 7.2 s and 13.6 s. The content request has a 90 s timeout for the call and its 2 repairs (D-12). The worst case is 3 calls of about 13.6 s, about 41 s. This is under the timeout. So one call for each language is not needed.
+- Counts per language come after the approval (approval result and live screen). The approval screen shows the previews of every set and a note. It cannot show the counts before, because the audience query is not run for each language.
+- The marketer must have a text for a language that no user has. This is the price of the fixed list.
+- `lang_mismatch` has false positives (a loan word) and false negatives (a Turkish text with no special letter). It checks `ş ğ ı İ Ş Ğ` only, not `ü ö ç`, and it does not check a Turkish set that holds English text.
+- **Known limitation.** The percent detection reads digits. It finds `30%`, `30 percent` and `30 per cent`. It does not find a spelled number ("fifty percent") or "pct". The same gap exists in Turkish ("elli yüzde"). A wrong discount in such a form passes the D-05 block when another field has the right one. The brief cross-check on `discount_percent` still applies.
+- A third language needs a new table entry, a fallback name, format rules and a migration for the CHECK.
+
+### AI contribution
+- AI proposed the stored language, the fixed list of required sets, the format rules and `lang_mismatch`.
+- The owner chose the two languages, the full matrix of sets and the fixed required list (see the plan, "Owner decisions").
+
+---
+
 ## Out of scope (listed in README, "Skipped scope")
 
 Multi-tenancy, İYS, quiet hours, delivery receipts (DLR), circuit breaker, adaptive throttling, pause/resume, cross-campaign dedupe, fairness between campaigns, grapheme counting.
@@ -843,7 +935,7 @@ Auth: one user with a simple token (D-12). Cost limit per token.
 | `pg_try_advisory_lock(int, int)` in `pg_locks`. | **True.** `classid` is the first int, `objid` the second, `objsubid` is 2. A second session cannot take the lock. The lock is free after the first session closes. PostgreSQL 18.7. | `TestTryLockIsExclusiveAndMapsToPgLocks` |
 | `sqlc` knows the `pg_locks` view. | **No.** `relation "pg_locks" does not exist`. The claim calls the SQL function `holds_advisory_lock` (migration `20261129100000`). | `make generate` |
 | `golang.org/x/time/rate` can run on a simulated clock. | **True.** `Limiter.ReserveN(t, n)` and `Reservation.DelayFrom(t)` take an explicit time. v0.16.0 was released on 2026-08-19. Owner approved. | proxy.golang.org `.info`, `internal/delivery/limiter_test.go` |
-| `prometheus/client_golang` version. | The owner approved v1.25.0 (2026-10-08). v1.25.0 needs `golang.org/x/text` v0.42.0 (2026-09-08), and the owner pinned v0.41.0 (D-05). The code uses **v1.24.1** (2026-07-24, older than 14 days), so `x/text` stays v0.41.0. New indirect modules: `client_model`, `common`, `procfs`, `perks`, `xxhash`, `goautoneg`, `x/crypto`, `x/sys`, `protobuf`. `x/sync` moved to v0.23.0. Owner to confirm. | `go get` output, proxy.golang.org `.info` |
+| `prometheus/client_golang` version. | The owner approved v1.25.0 (2026-10-08). v1.25.0 needs `golang.org/x/text` v0.42.0 (2026-09-08), and the owner pinned v0.41.0 (D-05). The code uses **v1.24.1** (2026-07-24, older than 14 days), so `x/text` stays v0.41.0. New indirect modules: `client_model`, `common`, `procfs`, `perks`, `xxhash`, `goautoneg`, `x/crypto`, `x/sys`, `protobuf`. `x/sync` moved to v0.23.0. The owner confirmed v1.24.1 on 2026-11-28. | `go get` output, proxy.golang.org `.info` |
 | `govulncheck` with the new dependencies. | `make vuln` exits 0. No vulnerability in called code. It reports 1 vulnerability in an imported package that the code does not call. | `make vuln`, 2026-11-28 |
 | `govulncheck` with the new dependencies, `-show verbose`. | `Symbol Results: No vulnerabilities found.` Your code is affected by 0 vulnerabilities. 1 vulnerability in an imported package that the code does not call: `GO-2026-6975`, memory allocation amplification in W3C baggage parsing, `go.opentelemetry.io/otel@v1.33.0`, fixed in v1.47.0. The module comes through the Anthropic SDK. It is the same finding as in the earlier row. | `govulncheck@v1.9.0 -show verbose ./...`, 2026-11-28 |
 | Race detector on `internal/delivery` and `tests/integration`. | **Clean.** No `DATA RACE`. `make test-race` runs `go test -race` in a Debian golang image with `CGO_ENABLED=1` (the Alpine test image has no C compiler). | `make test-race`, 2026-11-28 |
@@ -851,3 +943,10 @@ Auth: one user with a simple token (D-12). Cost limit per token.
 | The mock provider with seed 1 and the compose defaults (5 % `503`, 1 % lost) sends a whole campaign. | **True.** 151 rows (77 SMS, 74 email) all `sent`. The mock holds 151 unique keys for the campaign. 7 rows needed a retry. One lost response ended as a replay. The SSE stream showed `draft`, then `approved` with 151 `sent`. | `docker compose up`, approve through the API, `GET /v1/stats`, 2026-11-29 |
 | The Vite dev proxy does not buffer a POST event stream. | **True.** Playwright through `localhost:5173` read partial field text of `POST /api/campaigns/{id}/content/generate` while the stream ran. It also read 11 different progress values in about 6 s from `GET /api/campaigns/{id}/stream` (935 rows). The owner kept the dev server (D-09). | Playwright run, 2026-11-29 |
 | LLM latency per model with adaptive thinking on. | **Measured, one run.** Content stream, first text delta and full stream: Sonnet 5.5 1.3 s and 3.4 s. Opus 5.5 4.4 s and 7.2 s. Segment rule: Sonnet 5.5 2.6 s. Opus 5.5 3.6 s (2 API calls). Both models ended with `end_turn`. | `make test-api`, owner run, 2026-11-29 |
+| PostgreSQL `('x' \|\| 'ffffffff')::bit(32)::bigint` is a non-negative number. | **True.** It gives 4294967295. `'x80000001'` gives an odd number. So the A/B parity check (D-14) never sees a negative value. | `TestVariantHashBitCast`, `make test`, 2026-11-30 |
+| The SQL assignment of the A/B variant (D-14) equals the Go value of `crypto/md5`. | **True.** 300 users on two channels, every stored variant equals the Go value. About half of the rows are `b`. | `TestABAssignmentEqualsGoHash`, `make test`, 2026-11-30 |
+| The live API accepts the A/B content schema (6 text fields and `discount_percent`) and streams it as `text_delta`. | Superseded by the 12-field row. | `make test-api`, 2026-11-30 |
+| The English percent formats (D-15): `30%` and `30 percent` are accepted. `%30`, `yüzde 30`, `30 %` and `30  percent` are `percent_format`. `30 percent` is `percent_format` in Turkish. | **True.** Table-driven tests. | `TestValidateEnglishPercentFormats`, `TestValidateTurkishRejectsEnglishWord`, `make test`, 2026-11-30 |
+| The fan-out writes the language of the kept user in a dedupe group with mixed languages (D-15). | **True.** Both orders tested: kept Turkish with dropped English, and kept English with dropped Turkish. | `TestFanOutLanguageOfKeptUserInMixedGroup`, `make test`, 2026-11-30 |
+| The worker sends the English text and the English fallback name to an English row (D-15). | **True.** An empty first name gives "Customer" in English and "Müşterimiz" in Turkish. A missing English set fails with "no content set" and no request. | `TestWorkerSendsTheLanguageOfTheRow`, `TestWorkerMissingLanguageSetIsPermanentFailure`, `make test`, 2026-11-30 |
+| The live API accepts the schema with 12 text fields and `discount_percent` and streams it as `text_delta`. | **True.** Sonnet 5.5 and Opus 5.5. 1 call each, no repair, `end_turn`, 12 fields streamed. First delta 2.91 s and 7.17 s. Full stream 8.71 s and 13.55 s (README, "LLM latency"). The 2 set call (6 texts) also passed: first delta 2.22 s and 1.54 s, full stream 4.83 s and 4.82 s. | `TestAPIContentABStreamsTextDelta`, `make test-api`, owner run, 2026-11-30 |

@@ -39,7 +39,7 @@ func approvedRows(t *testing.T, tx pgx.Tx, n int) int64 {
 		newUser(t, tx, "U", "konya")
 	}
 	cid := newCampaignRowStatus(t, tx, "approved")
-	if _, err := delivery.CreateRows(context.Background(), tx, cid, time.Time{}, fragRows(t, konyaRule())); err != nil {
+	if _, err := delivery.CreateRows(context.Background(), tx, cid, time.Time{}, false, fragRows(t, konyaRule())); err != nil {
 		t.Fatal(err)
 	}
 	return cid
@@ -185,7 +185,7 @@ func TestClaimOnlyApprovedCampaigns(t *testing.T) {
 	lock(t, tx, delivery.SMS)
 	for _, status := range []string{"draft", "needs_review", "cancelled"} {
 		cid := newCampaignRowStatus(t, tx, status)
-		if _, err := delivery.CreateRows(ctx, tx, cid, time.Time{}, fragRows(t, konyaRule())); err != nil {
+		if _, err := delivery.CreateRows(ctx, tx, cid, time.Time{}, false, fragRows(t, konyaRule())); err != nil {
 			t.Fatal(err)
 		}
 	}

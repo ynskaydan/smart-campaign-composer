@@ -49,10 +49,10 @@ func run(ctx context.Context) error {
 		ds = generate(rand.New(rand.NewPCG(42, 1)), now) //nolint:gosec // Seed data must be deterministic. Not a security use.
 
 		if _, err := tx.CopyFrom(ctx, pgx.Identifier{"users"},
-			[]string{"id", "first_name", "last_name", "email", "phone", "city"},
+			[]string{"id", "first_name", "last_name", "email", "phone", "city", "language"},
 			pgx.CopyFromSlice(len(ds.Users), func(i int) ([]any, error) {
 				u := ds.Users[i]
-				return []any{u.ID, u.FirstName, u.LastName, u.Email, u.Phone, u.City}, nil
+				return []any{u.ID, u.FirstName, u.LastName, u.Email, u.Phone, u.City, u.Language}, nil
 			})); err != nil {
 			return fmt.Errorf("copy users: %w", err)
 		}

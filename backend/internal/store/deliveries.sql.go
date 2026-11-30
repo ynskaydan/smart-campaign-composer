@@ -44,7 +44,7 @@ WHERE d.id = (
     FOR UPDATE OF x SKIP LOCKED
     LIMIT 1)
   AND holds_advisory_lock($2::oid, $3::oid)
-RETURNING d.id, d.campaign_id, d.user_id, d.channel, d.recipient, d.first_name, d.idempotency_key, d.status, d.lease_version, d.lease_until, d.next_attempt_at, d.deadline_at, d.attempts, d.last_error, d.provider_message_id, d.sent_at, d.created_at, d.updated_at
+RETURNING d.id, d.campaign_id, d.user_id, d.channel, d.recipient, d.first_name, d.idempotency_key, d.status, d.lease_version, d.lease_until, d.next_attempt_at, d.deadline_at, d.attempts, d.last_error, d.provider_message_id, d.sent_at, d.created_at, d.updated_at, d.variant, d.lang
 `
 
 type ClaimOneParams struct {
@@ -79,6 +79,8 @@ func (q *Queries) ClaimOne(ctx context.Context, arg ClaimOneParams) (Delivery, e
 		&i.SentAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Variant,
+		&i.Lang,
 	)
 	return i, err
 }
@@ -129,19 +131,56 @@ func (q *Queries) ConsentOKSMS(ctx context.Context, arg ConsentOKSMSParams) (boo
 	return ok, err
 }
 
-const countDeliveriesByStatus = `-- name: CountDeliveriesByStatus :many
-SELECT status, count(*)::int AS count
+const countDeliveriesByLangChannel = `-- name: CountDeliveriesByLangChannel :many
+SELECT lang, channel, count(*)::int AS count
 FROM deliveries
 WHERE campaign_id = $1
-GROUP BY status
+GROUP BY lang, channel
+ORDER BY lang, channel
+`
+
+type CountDeliveriesByLangChannelRow struct {
+	Lang    string
+	Channel string
+	Count   int32
+}
+
+// Rows per language and channel. Approval reads it in the same transaction (D-15).
+func (q *Queries) CountDeliveriesByLangChannel(ctx context.Context, campaignID int64) ([]CountDeliveriesByLangChannelRow, error) {
+	rows, err := q.db.Query(ctx, countDeliveriesByLangChannel, campaignID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CountDeliveriesByLangChannelRow
+	for rows.Next() {
+		var i CountDeliveriesByLangChannelRow
+		if err := rows.Scan(&i.Lang, &i.Channel, &i.Count); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const countDeliveriesByStatus = `-- name: CountDeliveriesByStatus :many
+SELECT status, variant, lang, count(*)::int AS count
+FROM deliveries
+WHERE campaign_id = $1
+GROUP BY status, variant, lang
 `
 
 type CountDeliveriesByStatusRow struct {
-	Status string
-	Count  int32
+	Status  string
+	Variant string
+	Lang    string
+	Count   int32
 }
 
-// Dashboard counts come from GROUP BY status (D-02, D-09).
+// Dashboard counts come from GROUP BY status, variant, lang (D-02, D-09, D-14, D-15).
 func (q *Queries) CountDeliveriesByStatus(ctx context.Context, campaignID int64) ([]CountDeliveriesByStatusRow, error) {
 	rows, err := q.db.Query(ctx, countDeliveriesByStatus, campaignID)
 	if err != nil {
@@ -151,7 +190,47 @@ func (q *Queries) CountDeliveriesByStatus(ctx context.Context, campaignID int64)
 	var items []CountDeliveriesByStatusRow
 	for rows.Next() {
 		var i CountDeliveriesByStatusRow
-		if err := rows.Scan(&i.Status, &i.Count); err != nil {
+		if err := rows.Scan(
+			&i.Status,
+			&i.Variant,
+			&i.Lang,
+			&i.Count,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const countDeliveriesByVariantChannel = `-- name: CountDeliveriesByVariantChannel :many
+SELECT variant, channel, count(*)::int AS count
+FROM deliveries
+WHERE campaign_id = $1
+GROUP BY variant, channel
+ORDER BY variant, channel
+`
+
+type CountDeliveriesByVariantChannelRow struct {
+	Variant string
+	Channel string
+	Count   int32
+}
+
+// Rows per variant and channel. Approval reads it in the same transaction (D-14).
+func (q *Queries) CountDeliveriesByVariantChannel(ctx context.Context, campaignID int64) ([]CountDeliveriesByVariantChannelRow, error) {
+	rows, err := q.db.Query(ctx, countDeliveriesByVariantChannel, campaignID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CountDeliveriesByVariantChannelRow
+	for rows.Next() {
+		var i CountDeliveriesByVariantChannelRow
+		if err := rows.Scan(&i.Variant, &i.Channel, &i.Count); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
