@@ -541,3 +541,24 @@ What Claude got wrong: two test failures were mistakes in its own tests (no
 recipient in the approval test, and the route read before `hashchange`). It
 stated the cause and fixed the tests, not the code. I did not click through
 the list in a browser. Unit tests cover the row clicks.
+
+
+---
+
+## 13d-ui-ux-improvement.txt
+
+I asked for a UX review first, then a UI refresh. Frontend only, no API change,
+no new dependency, no component library. Plan mode first.
+
+My decisions:
+- The review took "before" screenshots of 25 states at 1280 and 390 px, with
+  the mock markers for the error states. It listed 16 UX problems by impact. I
+  chose all 16, for example a dead end back to an empty brief, a table that
+  scrolled sideways on a phone, and an approve button 1500 px away from its
+  reason.
+- Then the refresh: one set of design tokens, an app bar with tabs and the
+  MOCK LLM badge, a stepper, one button set, status pills and focus rings.
+- I asked to see the test names for two fixes. The U7 test existed. For U9 I
+  asked for "an old preview response never overwrites a newer one" and Claude
+  said it had written no such test. I told it to add the test and to fix the
+  code if the test failed.
