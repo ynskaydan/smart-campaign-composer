@@ -116,7 +116,7 @@ Go packages (D-11): `segment` and `content` are pure. They define their own inte
 docker compose up
 ```
 
-- First run: about 3 min on a clean Docker cache (image pull and build). Measured on Apple Silicon (arm64) with Docker Desktop. A slower machine or network can take up to 10 min. Later runs start in a few seconds.
+- First run: about 3 min on a clean Docker cache (image pull and build). This is the owner's measurement, on Apple Silicon (arm64) with Docker Desktop. It was not measured in the audit. A slower machine or network can take up to 10 min. Later runs start in a few seconds.
 - The stack is ready when http://localhost:8080/readyz returns `"status":"ok"`. `migrate` and `seed` exit after they finish. This is normal. Then open http://localhost:5173.
 - If the first run is much slower, the cause is usually the image pull. Run `docker compose pull --ignore-buildable` first. Then run `docker compose up`.
 - No `.env` is necessary. Without an API key the app uses the mock LLM. The UI shows a MOCK LLM badge in the app bar. `/readyz` returns `"mock_llm": true`.
@@ -277,6 +277,6 @@ Out of scope (D-12 and "Out of scope" in `DECISIONS.md`). Each one is outside th
 ## Docs
 
 - `docs/case.md`: case brief (Turkish).
-- `docs/requirement-audit.md`: requirements audit by claude code agent.
-- `DECISIONS.md`: design decisions D-01 … D-12, out of scope, verification log.
+- `docs/requirements-audit-1.md`: requirements audit by claude code agent.
+- `DECISIONS.md`: design decisions D-01 … D-15, out of scope, verification log.
 - `CLAUDE.md`: rules for AI-assisted work in this repo.

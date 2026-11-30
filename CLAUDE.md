@@ -1,6 +1,6 @@
 # CLAUDE.md — Smart Campaign Composer
 
-Case brief: `docs/case.md`. Decisions and reasons: `DECISIONS.md` (D-01 … D-12).
+Case brief: `docs/case.md`. Decisions and reasons: `DECISIONS.md` (D-01 … D-15).
 Read the related D-xx entry before you change a design. Do not change a decision without the owner.
 
 ## Commands

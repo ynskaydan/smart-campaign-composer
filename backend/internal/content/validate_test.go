@@ -383,6 +383,47 @@ func TestValidateLength(t *testing.T) {
 	}
 }
 
+// The subject counts {{first_name}} as the email name budget, not the SMS budget (D-04).
+func TestValidateSubjectNameBudget(t *testing.T) {
+	pad := func(n int) string { return strings.Repeat("a", n) }
+	const fact = " %30" // 4 runes
+	cases := []struct {
+		name      string
+		subject   string
+		emailName int
+		smsName   int
+		ok        bool
+	}{
+		{"budget 29 fits (80 runes)", "{{first_name}}" + pad(47) + fact, 29, 0, true},
+		{"budget 29 over (81 runes)", "{{first_name}}" + pad(48) + fact, 29, 0, false},
+		{"two names over", "{{first_name}}{{first_name}}" + pad(19) + fact, 29, 0, false},
+		{"two names fit", "{{first_name}}{{first_name}}" + pad(18) + fact, 29, 0, true},
+		{"same text, small budget fits", "{{first_name}}" + pad(48) + fact, 28, 0, true},
+		{"sms budget does not count", "{{first_name}}" + pad(48) + fact, 0, 29, true},
+		{"email budget does not leak to a short subject", "{{first_name}} %30", 29, 0, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, m := range []Mode{FromLLM, FromHuman} {
+				c := valid()
+				c.EmailSubject = tc.subject
+				l := lim()
+				l.EmailNameRunes, l.SMSNameRunes = tc.emailName, tc.smsName
+				is := Validate(c, l, m)
+				got := !has(is, FieldSubject, CodeTooLong, Block)
+				if got != tc.ok {
+					t.Fatalf("mode %v: ok = %v, want %v (runes %d): %v", m, got, tc.ok, TemplateRunes(tc.subject, tc.emailName), codes(is))
+				}
+				for _, x := range is {
+					if x.Field == FieldSubject && x.Code == CodeTooLong && (x.Limit != SubjectLimit || x.Length != TemplateRunes(tc.subject, tc.emailName)) {
+						t.Fatalf("length/limit = %d/%d", x.Length, x.Limit)
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestTemplateRunes(t *testing.T) {
 	if got := TemplateRunes("Hi {{first_name}}!", 29); got != 33 {
 		t.Fatalf("got %d", got)

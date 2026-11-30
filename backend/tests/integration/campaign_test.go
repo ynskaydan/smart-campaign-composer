@@ -232,6 +232,48 @@ func TestCampaignGenerateSavesLLMContent(t *testing.T) {
 	}
 }
 
+// The email name budget is the longest first_name on email (D-04). A subject that fits only
+// without the name blocks at generation. One that is exactly 80 runes with the name passes.
+func TestCampaignGenerateSubjectNameBudget(t *testing.T) {
+	const fact = " %30"
+	subject := func(pad int) string { return "{{first_name}}" + strings.Repeat("a", pad) + fact }
+	for _, tc := range []struct {
+		name   string
+		pad    int
+		status string
+	}{
+		{"80 runes with the name", 47, campaign.StatusDraft},
+		{"81 runes with the name", 48, campaign.StatusNeedsReview},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tx := beginTx(t)
+			newUser(t, tx, "Muhammed Abdurrahman Süleyman", "konya") // 29 runes
+			c := goodContent()
+			c.EmailSubject = subject(tc.pad)
+			j := contentJSON(t, c)
+			s := service(tx, &scripted{texts: []string{j, j, j}})
+			v := create(t, s)
+			got, err := s.GenerateContent(context.Background(), v.ID, v.Version, "", func(content.Event) {})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Limits.EmailNameRunes != 29 {
+				t.Fatalf("limits = %+v", got.Limits)
+			}
+			if got.Status != tc.status {
+				t.Fatalf("status = %s, want %s: %+v", got.Status, tc.status, got.Issues)
+			}
+			blocked := false
+			for _, i := range got.Issues {
+				blocked = blocked || i.Field == content.FieldSubject && i.Code == content.CodeTooLong && i.Severity == content.Block
+			}
+			if blocked != (tc.status == campaign.StatusNeedsReview) {
+				t.Fatalf("subject too_long block = %v: %+v", blocked, got.Issues)
+			}
+		})
+	}
+}
+
 // Repair budget used: status needs_review, source llm, and the read shows the blocking issues.
 func TestCampaignNeedsReviewThenHumanEdit(t *testing.T) {
 	tx := beginTx(t)

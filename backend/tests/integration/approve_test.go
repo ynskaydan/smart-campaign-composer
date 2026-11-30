@@ -227,6 +227,44 @@ func TestApproveBlocksWhenLongerNameJoined(t *testing.T) {
 	wantUntouched(t, tx, v)
 }
 
+// Same as above for the email subject. It fits at generation (80 runes with the fallback name).
+// A user with a 29-rune name joins later. The approval must block on the subject (D-04).
+func TestApproveBlocksSubjectWhenLongerNameJoined(t *testing.T) {
+	tx := beginTx(t)
+	newUser(t, tx, "Ali", "konya")
+	s := service(tx, &scripted{})
+	v := create(t, s)
+	base := "{{first_name}} %30 "
+	subject := base + strings.Repeat("a", 80-content.TemplateRunes(base, len([]rune(content.FallbackName))))
+	g := goodContent()
+	v = edit(t, s, v, oneSetEdit(g.SMSText, subject, g.EmailBody, 30))
+	if v.Status != campaign.StatusDraft {
+		t.Fatalf("fixture must be a draft, got %s: %+v", v.Status, v.Issues)
+	}
+
+	newUser(t, tx, "Muhammed Abdurrahman Süleyman", "konya") // 29 runes
+	_, err := s.Approve(context.Background(), v.ID, v.Version, audience(t, tx), "")
+	var blocked *campaign.BlockedError
+	if !errors.As(err, &blocked) {
+		t.Fatalf("err = %v, want BlockedError", err)
+	}
+	var subj, sms bool
+	for _, i := range blocked.Issues {
+		if i.Severity != content.Block {
+			continue
+		}
+		subj = subj || i.Field == content.FieldSubject && i.Code == content.CodeTooLong
+		sms = sms || i.Field == content.FieldSMS
+	}
+	if !subj {
+		t.Fatalf("no blocking subject too_long issue: %+v", blocked.Issues)
+	}
+	if sms {
+		t.Fatalf("the sms text fits, but it is blocked: %+v", blocked.Issues)
+	}
+	wantUntouched(t, tx, v)
+}
+
 func TestApproveAllChannelsEmpty(t *testing.T) {
 	tx := beginTx(t)
 	newUser(t, tx, "Elsewhere", "ankara") // nobody in Konya
