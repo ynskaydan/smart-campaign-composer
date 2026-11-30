@@ -427,3 +427,46 @@ What Claude caught or got wrong:
   name could print "undefined", and approval warnings could show again on a
   later visit.
 
+
+## 13a-bonus-ci-and-scheduled.txt
+
+I asked for a plan for the bonus items in `docs/case.md`: scheduled send,
+A/B variants and content in the user's language. I also asked Claude to check
+my CI. Plan mode first. This session builds only the CI fixes and scheduled
+send.
+
+My decisions:
+- Claude read the case, the CI file, the schema and the delivery code, then
+  asked four design questions. I chose: freeze the audience at approval
+  (D-06 stays intact), languages `tr` and `en`, and a full matrix of content
+  sets per variant and language.
+- I said phases 2 and 3 are too big for one session. Claude saved them as a
+  separate plan file. I keep that file local and untracked. README and
+  DECISIONS do not link it. README still lists A/B and language as not built.
+  At the end I changed the A/B split from "marketer sets the percent" to a
+  fixed 50/50.
+- CI review: Claude found that `make test-race` was not in CI, that nothing
+  checked sqlc drift and that nothing guarded the "migrations never change"
+  rule. I corrected its plan: the migration check must also run on push,
+  because I push to main and a pull-request-only check never runs.
+- I asked for two commits, CI first and scheduled send second.
+
+What the build did:
+- Approval sets `next_attempt_at` of every row to the scheduled time. The
+  existing claim filter holds the rows, so there is no scheduler loop. The
+  time is parsed in `Europe/Istanbul` (up to 30 days ahead). The approve
+  screen has send now or schedule. The live screen shows the time.
+- The security reviewer gave 0 BLOCK and 0 WARN, and 4 notes. I accepted the
+  one that was cheap: the sqlc check now also catches new untracked files.
+- I asked to run the flow with the mock LLM before the commits. An empty
+  `ANTHROPIC_API_KEY` in the shell did not work, because compose reads `.env`
+  through `env_file`. `/readyz` showed `mock_llm: false`. Claude stopped the
+  stack, sent no LLM request, and restarted it with an override file. It did
+  not read `.env`. Campaign 1 (+2 min): all 935 rows stayed pending until the
+  time, then all were sent in about 9 s. Campaign 2 (+1 h, cancel): all 935
+  rows were cancelled and none was sent.
+- Claude added the new invariant to `CLAUDE.md` only after I asked.
+
+
+
+

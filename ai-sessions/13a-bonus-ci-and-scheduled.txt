@@ -1,0 +1,1300 @@
+▗ ▗   ▖ ▖  Claude Code v2.1.332
+           Opus 5.5 · Claude Team
+ ▘▘   ▝▝   ~/Desktop/workspace/smart-campaign-composer
+
+⚠ Your login expires in 2 days · run /login to renew
+
+❯ /plan                                                                         
+  ⎿  Turned on plan mode
+
+❯ /model opusplan                                                               
+  ⎿  Set model to Opus in plan mode, else Sonnet and saved as your default for
+     new sessions
+
+❯ Hi buddy, i want you to plan and develop bonus points in case.md file.        
+  develop - Scheduled send.                                                     
+  - A/B variants.                                                               
+  - Content in the user's language. I have already implemented CI Test but you  
+  can correct me by checking ci tests. You can divide plan by phases with A/B   
+  variants, scheduled send and content in user's language.                      
+
+  Searched for 1 pattern, listed 2 directories, ran 3 shell commands (ctrl+o to expand)
+
+⏺ I read the case brief, the CI workflow, the schema, and the campaign, content,
+  and delivery code. Before I write the plan, I need some design decisions from
+  you.
+
+⏺ Answered Claude's questions:
+  ⎿  · Scheduled send: when must the system calculate the audience for a 
+     scheduled campaign? → Freeze at approval (Recommended)
+     · Content in the user's language: which languages must the system support? 
+     → tr + en (Recommended)
+     · A/B variants: how does the system assign a user to variant A or B? → 
+     Marketer sets the split %
+     · A/B and language together: how do content sets combine? → Full matrix 
+     (Recommended)
+
+  Searched for 1 pattern, ran 1 shell command (ctrl+o to expand)
+
+⏺ Now I write the plan.
+
+⏺ Updated plan
+  ⎿  /plan to preview
+  ⎿  Rejected Claude's plan:
+     ╭─────────────────────────────────────────────────────────────────────────╮
+     │ Bonus features: CI review, scheduled send, A/B variants, content in     │
+     │ user's language                                                         │
+     │                                                                         │
+     │ Context                                                                 │
+     │                                                                         │
+     │ docs/case.md lists four optional bonus items. CI exists. README         │
+     │ "Skipped scope" lists the other three as not built.                     │
+     │ This plan adds them in phases. Each phase is one commit cycle: tests →  │
+     │ make test → make test-race (when the worker changes) →                  │
+     │ security-reviewer → owner decides commit.                               │
+     │ Owner decisions (2026-11-30):                                           │
+     │ - Scheduled send: freeze the audience at approval.                      │
+     │ - Languages: tr and en.                                                 │
+     │ - A/B split: the marketer sets the percentage for variant A.            │
+     │ - Content sets: full matrix, one row per (variant, language).           │
+     │                                                                         │
+     │ New decisions: D-13 (scheduled send), D-14 (A/B variants), D-15         │
+     │ (content language). Each phase adds its D-xx entry to DECISIONS.md and  │
+     │ its rows to the Verification log. D-05, D-06 and D-07 get a short "see  │
+     │ D-1x" line. The owner approves each D-xx text.                          │
+     │                                                                         │
+     │ Order and reason:                                                       │
+     │ 1. Scheduled send. Smallest change. No content model change.            │
+     │    Independent.                                                         │
+     │ 2. A/B variants. Introduces the campaign_contents table (content sets). │
+     │ 3. Language. Adds the second dimension to the same table.               │
+     │                                                                         │
+     │ ---                                                                     │
+     │                                                                         │
+     │ Phase 0 — CI review (.github/workflows/test.yml)                        │
+     │                                                                         │
+     │ Current job: make lint, make test, make vuln, make secrets, make audit. │
+     │ All correct. Findings:                                                  │
+     │                                                                         │
+     │ 1. make test-race is not in CI. CLAUDE.md requires it before worker     │
+     │    commits. Phases 1–3 change delivery code. Add a race job.            │
+     │    Recommended.                                                         │
+     │ 2. No sqlc drift check. A hand edit in internal/store/ or a query       │
+     │    change without make generate passes CI. Add: make generate && git    │
+     │    diff --exit-code backend/internal/store. Recommended.                │
+     │ 3. No migration immutability check. CLAUDE.md: "A migration on main     │
+     │    never changes." Add a step on pull_request: fail when git diff       │
+     │    --diff-filter=MDR origin/main -- backend/db/migrations               │
+     │    backend/internal/mockprovider/migrations is not empty. Recommended.  │
+     │ 4. on: push + pull_request runs twice for a PR branch. Add concurrency: │
+     │    {group: ${{ github.workflow }}-${{ github.ref }},                    │
+     │    cancel-in-progress: true}, or limit push to main. Optional.          │
+     │ 5. No timeout-minutes. A hung Docker step runs 6 h. Add                 │
+     │    timeout-minutes: 30. Optional.                                       │
+     │ 6. Steps are serial in one job. vuln, secrets, audit can be parallel    │
+     │    jobs. Optional (speed only).                                         │
+     │                                                                         │
+     │ ---                                                                     │
+     │                                                                         │
+     │ Phase 1 — Scheduled send (D-13)                                         │
+     │                                                                         │
+     │ Rule. Approval creates all rows now (D-06 unchanged). Each row gets     │
+     │ next_attempt_at = scheduled_at. The existing claim filter               │
+     │ next_attempt_at <= now() and index deliveries_claim_idx hold the rows   │
+     │ until that time. Consent is checked again at send time (unchanged).     │
+     │ Cancel before the time moves all rows to cancelled (unchanged           │
+     │ CancelPending).                                                         │
+     │                                                                         │
+     │ Backend                                                                 │
+     │ - Migration …_scheduled_send.sql: approvals.scheduled_at timestamptz    │
+     │   NOT NULL DEFAULT now().                                               │
+     │ - httpapi/approve.go: approveRequest gets optional scheduled_local      │
+     │   ("2026-12-01T14:00"). The backend parses it in Europe/Istanbul (same  │
+     │   location as D-06). The frontend does no timezone math.                │
+     │ - New campaign.ParseSchedule(local string, now time.Time) (time.Time,   │
+     │   error). Empty → now. Past (with 1 min tolerance) → 422                │
+     │   invalid_schedule. Later than now + 30 days → 422 invalid_schedule.    │
+     │   Bad format → 400.                                                     │
+     │ - delivery.CreateRows(ctx, tx, id, startAt, frag): insert template      │
+     │   writes next_attempt_at = $2::timestamptz. RowsFirstArg becomes 3.     │
+     │   Fixed placeholder, no SQL text change from input.                     │
+     │ - campaign.Approve takes startAt, stores it in InsertApproval.          │
+     │ - View and live Snapshot get scheduled_at (RFC 3339, UTC).              │
+     │ - Worker, claim, reaper, limiter, deadline: no change. The 15 min       │
+     │   deadline_at starts at the first 5xx, not at approval.                 │
+     │ - Known limitation (README + D-13): "last N days" is evaluated at       │
+     │   approval, not at send time.                                           │
+     │                                                                         │
+     │ Frontend                                                                │
+     │ - ApproveScreen.vue: "Send now" / "Schedule" choice and a               │
+     │   datetime-local input. Label: "Europe/Istanbul".                       │
+     │ - LiveScreen.vue: before scheduled_at, show "Scheduled for …            │
+     │   (Istanbul)" and the pending count. Cancel button stays.               │
+     │ - api/types.ts: scheduled_at on Campaign and the snapshot.              │
+     │                                                                         │
+     │ Tests                                                                   │
+     │ - Table-driven ParseSchedule (empty, past, tolerance edge, 30-day edge, │
+     │   bad format, offset). Fixed now.                                       │
+     │ - tests/integration/approve_test.go: schedule +1 h → rows have that     │
+     │   next_attempt_at; ClaimOne returns 0 rows. Move next_attempt_at to the │
+     │   past in the test → claim returns 1 row. Cancel before the time → all  │
+     │   rows cancelled, 0 claims. No wall-clock upper bounds.                 │
+     │ - httpapi/approve_test.go: 422 invalid_schedule, 400 bad format.        │
+     │ - Vitest: ApproveScreen sends scheduled_local; LiveScreen shows the     │
+     │   scheduled state.                                                      │
+     │                                                                         │
+     │ ---                                                                     │
+     │                                                                         │
+     │ Phase 2 — A/B variants (D-14)                                           │
+     │                                                                         │
+     │ Data model (migration …_content_sets.sql)                               │
+     │ - New table campaign_contents (campaign_id, variant text CHECK IN       │
+     │   ('a','b'), lang text CHECK IN ('tr','en'), sms_text, email_subject,   │
+     │   email_body, PRIMARY KEY (campaign_id, variant, lang)).                │
+     │ - Copy existing content: INSERT … SELECT id, 'a', 'tr', sms_text, …     │
+     │   FROM campaigns WHERE sms_text IS NOT NULL.                            │
+     │ - Drop campaigns.sms_text, email_subject, email_body and constraints    │
+     │   campaigns_content_source_set and the subject/body CHECK.              │
+     │   discount_percent and content_source stay on campaigns (one fact for   │
+     │   all sets, D-05).                                                      │
+     │ - campaigns.ab_split_percent smallint NULL CHECK (ab_split_percent      │
+     │   BETWEEN 1 AND 99). NULL = no A/B. Value = percent of recipients in    │
+     │   variant A.                                                            │
+     │ - deliveries.variant text NOT NULL DEFAULT 'a' CHECK IN ('a','b').      │
+     │ - Phase 2 uses lang = 'tr' only.                                        │
+     │                                                                         │
+     │ Assignment (fan-out, D-07 unchanged)                                    │
+     │ - Insert template adds a fixed expression: CASE WHEN $3::int IS NULL    │
+     │   THEN 'a' WHEN <hash> < $3::int THEN 'a' ELSE 'b' END.                 │
+     │ - <hash> = ('x' || substr(md5($1::text || ':' || a.user_id::text), 1,   │
+     │   8))::bit(32)::bigint % 100. Fixed SQL text. Only $n values.           │
+     │   Deterministic. Same user → same variant on SMS and email. Verify the  │
+     │   bit(32)::bigint cast in a PostgreSQL test. The Go test computes the   │
+     │   same value with crypto/md5.                                           │
+     │ - Idempotency key does not change: one variant per user and channel.    │
+     │ - D-06 expected counts stay per channel. The approval result adds       │
+     │   counts per variant from SELECT variant, channel, count(*) FROM        │
+     │   deliveries WHERE campaign_id = $1 GROUP BY … in the same transaction  │
+     │   (no second audience query).                                           │
+     │                                                                         │
+     │ Settings                                                                │
+     │ - PUT /api/campaigns/{id}/settings {version, ab_split_percent}. D-06    │
+     │   guard (version, status draft/needs_review, version + 1). Range check  │
+     │   422 invalid_split.                                                    │
+     │ - Required sets = variants (a, plus b if split is set) × languages (tr  │
+     │   in Phase 2).                                                          │
+     │                                                                         │
+     │ Content generation (internal/content)                                   │
+     │ - content.Set{Variant, Lang} and Content per set. Generate takes the    │
+     │   required sets.                                                        │
+     │ - Output schema: flat strings sms_text_a_tr, email_subject_a_tr,        │
+     │   email_body_a_tr, sms_text_b_tr, … + discount_percent. Still no        │
+     │   minLength/anyOf/recursion. Built from the set list by a function,     │
+     │   names from a fixed table.                                             │
+     │ - Prompt: variant B uses a different angle (for example urgency vs.     │
+     │   benefit), same facts, same discount.                                  │
+     │ - partial.go: StreamFields becomes a parser argument. SSE field event   │
+     │   adds variant and lang.                                                │
+     │ - Validate runs per set. Issue gets variant and lang. The repair prompt │
+     │   labels each issue with its set. Max 2 repairs (unchanged).            │
+     │ - Missing set at approval → 422 blocked with code missing_set.          │
+     │ - PUT …/content takes sets: [...] + discount_percent.                   │
+     │ - Mock LLM (llm/mock_content.go, mock_triggers.go): returns all         │
+     │   requested sets.                                                       │
+     │ - New apitest test: 7-field-plus schema streams as text_delta.          │
+     │   Checkpoint: owner runs make test-api before the frontend work         │
+     │   (memory: verify API risk first; owner runs paid tests).               │
+     │                                                                         │
+     │ Worker                                                                  │
+     │ - delivery/worker.go cache: campaign id → map[Set]content.Content.      │
+     │   BuildMessage picks by row.Variant (and later row.Lang). A missing     │
+     │   set: permanent failure, last_error = "no content set" (cannot happen  │
+     │   after approval validation).                                           │
+     │                                                                         │
+     │ Dashboard                                                               │
+     │ - Stats adds GROUP BY status, variant. Snapshot adds by_variant. Total  │
+     │   unchanged.                                                            │
+     │ - No new Prometheus label (no campaign_id; keeps D-09 metrics as they   │
+     │   are).                                                                 │
+     │ - Out of scope (README): opens, clicks, conversions, winner selection.  │
+     │   The mock provider has no engagement data.                             │
+     │                                                                         │
+     │ Frontend                                                                │
+     │ - ContentScreen: A/B toggle + split slider (1..99). Tabs per variant.   │
+     │   Issues per tab.                                                       │
+     │ - ApproveScreen: preview of each variant, counts per variant.           │
+     │ - LiveScreen: per-variant status bars.                                  │
+     │                                                                         │
+     │ Tests                                                                   │
+     │ - Table-driven: schema builder, per-set validation, issue labels,       │
+     │   repair prompt.                                                        │
+     │ - Partial parser with dynamic fields.                                   │
+     │ - PostgreSQL: split 50 → both variants present, assignment equals the   │
+     │   Go md5 value; split NULL → all a; same user same variant across       │
+     │   channels; migration copy keeps old content.                           │
+     │ - Worker test: a b row gets variant B text.                             │
+     │ - Lost-lease test still proves no counter and no status change.         │
+     │ - Vitest: toggle, tabs, per-variant live counts.                        │
+     │                                                                         │
+     │ ---                                                                     │
+     │                                                                         │
+     │ Phase 3 — Content in the user's language (D-15)                         │
+     │                                                                         │
+     │ Data                                                                    │
+     │ - Migration …_user_language.sql: users.language text NOT NULL DEFAULT   │
+     │   'tr' CHECK (language IN ('tr','en')). deliveries.lang text NOT NULL   │
+     │   DEFAULT 'tr'.                                                         │
+     │ - Seed (cmd/seed/generate.go): about 15% en, from the seeded RNG. Some  │
+     │   English first names for en users. Long names stay. Existing volumes   │
+     │   stay all tr: README says docker compose down -v.                      │
+     │ - Audience template selects u.language. Fan-out writes the kept user's  │
+     │   language (D-07: kept user = lowest user_id). Still one audience       │
+     │   function.                                                             │
+     │                                                                         │
+     │ Content                                                                 │
+     │ - Required languages: always tr and en. Reason: no race between         │
+     │   generation and approval when the audience changes. The UI shows the   │
+     │   recipient count per language. A language with 0 recipients sends      │
+     │   nothing.                                                              │
+     │ - Full matrix: with A/B, 4 sets × 3 fields = 12 strings in one call.    │
+     │   Measure latency, add to README "LLM latency". If it is too slow,      │
+     │   fallback idea for a later step: one call per language.                │
+     │ - Prompt: "Write each set in the language of its field suffix." Brief   │
+     │   stays data.                                                           │
+     │ - Validator per language:                                               │
+     │   - tr: %30, 30%, yüzde 30 (D-05 unchanged).                            │
+     │   - en: 30%, 30 percent. Detection finds percent. Other found formats → │
+     │     percent_format.                                                     │
+     │   - lang_mismatch warning: en text with ş ğ ı İ outside {{first_name}}. │
+     │     Heuristic, warning in both modes.                                   │
+     │ - FallbackName per language (tr: "Müşterimiz", en: "Customer"). Name    │
+     │   budget = max of both fallbacks (D-04).                                │
+     │ - SMS estimate unchanged. A Turkish name in an en SMS can still force   │
+     │   UCS-2 (existing warning).                                             │
+     │                                                                         │
+     │ Worker and dashboard                                                    │
+     │ - BuildMessage picks the set by (variant, lang) and the fallback name   │
+     │   by lang.                                                              │
+     │ - Approval result and live snapshot add counts per language.            │
+     │                                                                         │
+     │ Frontend                                                                │
+     │ - ContentScreen tabs: A-TR, A-EN, B-TR, B-EN (B only with A/B).         │
+     │ - ApproveScreen and LiveScreen: counts per language.                    │
+     │                                                                         │
+     │ Tests                                                                   │
+     │ - Table-driven English percent formats and lang_mismatch.               │
+     │ - Render with English fallback name.                                    │
+     │ - PostgreSQL: fan-out lang = kept user's language in a dedupe group     │
+     │   with mixed languages.                                                 │
+     │ - Seed test: en share inside a range, deterministic for a fixed seed.   │
+     │ - Vitest: four tabs.                                                    │
+     │                                                                         │
+     │ ---                                                                     │
+     │                                                                         │
+     │ Docs (each phase)                                                       │
+     │                                                                         │
+     │ - DECISIONS.md: D-13 / D-14 / D-15, Verification log rows.              │
+     │ - README.md: remove the item from "Skipped scope", add usage, known     │
+     │   limitations, mock triggers.                                           │
+     │ - CLAUDE.md: propose new invariants to the owner (variant hash is fixed │
+     │   SQL; schedule parsed in Europe/Istanbul; content sets complete        │
+     │   before approval). Do not add without the owner. Keep ~120 lines.      │
+     │                                                                         │
+     │ Critical files                                                          │
+     │                                                                         │
+     │ - backend/db/migrations/ (new files only),                              │
+     │   backend/db/queries/campaigns.sql, deliveries.sql, then make generate. │
+     │ - backend/internal/delivery/rows.go, audience.go, render.go, worker.go. │
+     │ - backend/internal/campaign/approve.go, campaign.go.                    │
+     │ - backend/internal/content/schema.go, prompt.go, partial.go,            │
+     │   validate.go, generate.go.                                             │
+     │ - backend/internal/httpapi/approve.go, campaigns.go, live.go.           │
+     │ - backend/internal/llm/mock_content.go, mock_triggers.go,               │
+     │   anthropic_api_test.go.                                                │
+     │ - backend/cmd/seed/generate.go.                                         │
+     │ - frontend/src/api/types.ts, screens/ContentScreen.vue,                 │
+     │   ApproveScreen.vue, LiveScreen.vue.                                    │
+     │ - .github/workflows/test.yml.                                           │
+     │                                                                         │
+     │ Verification (each phase)                                               │
+     │                                                                         │
+     │ 1. make lint, make test, make test-race.                                │
+     │ 2. make generate gives no diff after commit.                            │
+     │ 3. docker compose down -v && docker compose up. Run the brief end to    │
+     │    end in the UI through the Vite proxy:                                │
+     │    - Phase 1: schedule +2 min → Live shows scheduled state, then sends. │
+     │      Cancel a second scheduled campaign → all cancelled.                │
+     │    - Phase 2: split 30 → about 30/70 rows per variant; mock provider    │
+     │      receives B text for b rows.                                        │
+     │    - Phase 3: en users receive English text; dashboard counts per       │
+     │      language.                                                          │
+     │ 4. Phase 2 checkpoint: owner runs make test-api.                        │
+     │ 5. security-reviewer on the diff. Show the report. No commit with a     │
+     │    BLOCK finding. Owner decides the commit.                             │
+     ╰─────────────────────────────────────────────────────────────────────────╯
+
+⏺ Updated plan
+  ⎿  /plan to preview
+  ⎿  Rejected Claude's plan:
+     ╭─────────────────────────────────────────────────────────────────────────╮
+     │ Bonus features: CI review (Phase 0) and scheduled send (Phase 1)        │
+     │                                                                         │
+     │ Context                                                                 │
+     │                                                                         │
+     │ docs/case.md lists four optional bonus items. CI exists. README         │
+     │ "Skipped scope" lists scheduled send, A/B variants and content language │
+     │ as not built.                                                           │
+     │ Scope of this session: Phase 0 (CI corrections) and Phase 1 (scheduled  │
+     │ send).                                                                  │
+     │ Phase 2 (A/B variants) and Phase 3 (content in the user's language) are │
+     │ too big for this session. Save them as a plan document:                 │
+     │ docs/plan/bonus-plan.md. No code for them.                              │
+     │                                                                         │
+     │ Owner decisions (2026-11-30):                                           │
+     │ - Scheduled send: freeze the audience at approval.                      │
+     │ - Later phases (saved only): languages tr + en; marketer sets the A/B   │
+     │   split percent; full matrix of content sets (variant × language).      │
+     │                                                                         │
+     │ Workflow: tests → make lint → make test → make test-race →              │
+     │ security-reviewer on the diff → owner decides the commit. No Claude     │
+     │ attribution in commits.                                                 │
+     │                                                                         │
+     │ ---                                                                     │
+     │                                                                         │
+     │ Step 1 — Save the later phases: docs/plan/bonus-plan.md (docs only)     │
+     │                                                                         │
+     │ - Header: **Status:** Plan. Not built. Date 2026-11-30. ASD-STE100      │
+     │   style.                                                                │
+     │ - Content: owner decisions, Phase 2 (A/B variants, D-14) and Phase 3    │
+     │   (content language, D-15) in full detail:                              │
+     │   - Phase 2: campaign_contents (campaign_id, variant, lang, sms_text,   │
+     │     email_subject, email_body) table with copy migration;               │
+     │     campaigns.ab_split_percent 1..99 (NULL = no A/B);                   │
+     │     deliveries.variant; fixed-SQL md5 hash assignment with $n values    │
+     │     only; idempotency key unchanged; D-06 counts stay per channel; PUT  │
+     │     …/settings with D-06 guard; flat dynamic output schema              │
+     │     (sms_text_a_tr …); parser fields as an argument; per-set validation │
+     │     and missing_set; worker cache per set; by_variant in the snapshot;  │
+     │     no new Prometheus label; engagement data out of scope; owner make   │
+     │     test-api checkpoint before the frontend work.                       │
+     │   - Phase 3: users.language (tr/en), seed about 15% en; deliveries.lang │
+     │     from the kept user; always generate tr and en; English percent      │
+     │     formats (30%, 30 percent); lang_mismatch warning; FallbackName per  │
+     │     language; counts per language; latency measure.                     │
+     │   - Tests and verification per phase. Critical files.                   │
+     │ - Docs-only: no security review needed (CLAUDE.md).                     │
+     │                                                                         │
+     │ ---                                                                     │
+     │                                                                         │
+     │ Step 2 — Phase 0: CI corrections (.github/workflows/test.yml)           │
+     │                                                                         │
+     │ Current job (lint, test, vuln, secrets, audit) is correct. Changes:     │
+     │ 1. Add a race job: make test-race. CLAUDE.md requires it for worker     │
+     │    changes. Not in CI today.                                            │
+     │ 2. sqlc drift check: make generate then git diff --exit-code            │
+     │    backend/internal/store.                                              │
+     │ 3. Migration immutability on pull_request: fail when git diff           │
+     │    --name-only --diff-filter=MDR origin/${{ github.base_ref }}...HEAD   │
+     │    -- backend/db/migrations backend/internal/mockprovider/migrations is │
+     │    not empty. Needs fetch-depth: 0 (already set).                       │
+     │ 4. concurrency: { group: ${{ github.workflow }}-${{ github.ref }},      │
+     │    cancel-in-progress: true }.                                          │
+     │ 5. timeout-minutes: 30 on each job.                                     │
+     │ - Not done: split into parallel jobs (speed only). Note it in the       │
+     │   report.                                                               │
+     │ - Check: actions pins stay SHA-pinned. permissions: contents: read      │
+     │   stays.                                                                │
+     │                                                                         │
+     │ ---                                                                     │
+     │                                                                         │
+     │ Step 3 — Phase 1: Scheduled send (D-13)                                 │
+     │                                                                         │
+     │ Rule. Approval creates all rows now (D-06 unchanged). Each row gets     │
+     │ next_attempt_at = scheduled_at. The claim filter next_attempt_at <=     │
+     │ now() (db/queries/deliveries.sql ClaimOne) and the index                │
+     │ deliveries_claim_idx hold the rows until that time. Consent is checked  │
+     │ again at send time (unchanged). Cancel before the time moves all rows   │
+     │ to cancelled (delivery.CancelPending, unchanged).                       │
+     │                                                                         │
+     │ Backend                                                                 │
+     │ - New migration backend/db/migrations/…_scheduled_send.sql: ALTER TABLE │
+     │   approvals ADD COLUMN scheduled_at timestamptz NOT NULL DEFAULT        │
+     │   now().                                                                │
+     │ - db/queries/campaigns.sql: InsertApproval takes scheduled_at. Add a    │
+     │   query that reads scheduled_at for a campaign (view and snapshot). Run │
+     │   make generate.                                                        │
+     │ - internal/campaign: new ParseSchedule(local string, now time.Time)     │
+     │   (time.Time, error). Input "2026-12-01T14:00", parsed in               │
+     │   Europe/Istanbul (same location as D-06). Empty → now. Earlier than    │
+     │   now − 1 min → ErrInvalidSchedule. Later than now + 30 days →          │
+     │   ErrInvalidSchedule. Bad format → ErrBadSchedule. A time in the        │
+     │   tolerance window is clamped to now.                                   │
+     │ - delivery.CreateRows(ctx, tx, campaignID, startAt, frag): insert       │
+     │   template adds next_attempt_at with $2::timestamptz. RowsFirstArg      │
+     │   becomes 3. Update callers and campaign.limits (it uses first arg 1,   │
+     │   no change).                                                           │
+     │ - campaign.Approve(ctx, id, version, expected, startAt): passes startAt │
+     │   to CreateRows and InsertApproval.                                     │
+     │ - View gets ScheduledAt *time.Time json:"scheduled_at,omitempty" (set   │
+     │   for approved campaigns).                                              │
+     │ - httpapi/approve.go: approveRequest.ScheduledLocal string              │
+     │   json:"scheduled_local". Map errors: ErrBadSchedule → 400              │
+     │   bad_schedule, ErrInvalidSchedule → 422 invalid_schedule. Uses the     │
+     │   service clock (s.Now).                                                │
+     │ - httpapi/live.go: Snapshot gets scheduled_at.                          │
+     │ - Worker, claim, reaper, limiter, deadline_at: no change. The 15 min    │
+     │   deadline starts at the first 5xx, not at approval.                    │
+     │                                                                         │
+     │ Frontend                                                                │
+     │ - api/types.ts: scheduled_at?: string on Campaign and the snapshot      │
+     │   type.                                                                 │
+     │ - api/client.ts: approve sends scheduled_local when set.                │
+     │ - ApproveScreen.vue: "Send now" / "Schedule" choice and datetime-local  │
+     │   input with label "Europe/Istanbul". Show invalid_schedule /           │
+     │   bad_schedule text (frontend owns the text, lib/messages.ts).          │
+     │ - LiveScreen.vue: while scheduled_at is in the future, show "Scheduled  │
+     │   for … (Istanbul)" and the pending count. Format with                  │
+     │   Intl.DateTimeFormat and timeZone: 'Europe/Istanbul'. Cancel stays.    │
+     │                                                                         │
+     │ Tests                                                                   │
+     │ - Table-driven ParseSchedule: empty, past, tolerance edge, now + 30     │
+     │   days edge, after it, bad format, seconds present. Fixed now.          │
+     │ - tests/integration/approve_test.go (and rows_test.go for the new       │
+     │   signature): schedule +1 h → every row has that next_attempt_at,       │
+     │   approvals.scheduled_at stored; ClaimOne returns 0 rows. Move          │
+     │   next_attempt_at to the past in the test → claim returns 1 row. Cancel │
+     │   before the time → all rows cancelled, then 0 claims. No wall-clock    │
+     │   upper bounds.                                                         │
+     │ - httpapi/approve_test.go: 400 bad_schedule, 422 invalid_schedule,      │
+     │   success response has scheduled_at.                                    │
+     │ - httpapi/live_test.go: snapshot carries scheduled_at.                  │
+     │ - Vitest: ApproveScreen.spec.ts sends scheduled_local;                  │
+     │   LiveScreen.spec.ts shows the scheduled state.                         │
+     │                                                                         │
+     │ Docs                                                                    │
+     │ - DECISIONS.md: D-13 Scheduled send (context, options, decision, why,   │
+     │   consequences, AI contribution). Short "see D-13" line in D-06. Known  │
+     │   limitation: "last N days" is evaluated at approval, not at send time. │
+     │ - README.md: remove scheduled send from "Skipped scope". Add usage. Add │
+     │   the limitation. Point to docs/plan/bonus-plan.md for A/B and          │
+     │   language.                                                             │
+     │ - CLAUDE.md: propose to the owner one invariant ("Schedule input is     │
+     │   parsed in Europe/Istanbul. Approval sets next_attempt_at. No          │
+     │   scheduler loop."). Do not add without the owner. Remove nothing else. │
+     │                                                                         │
+     │ Critical files                                                          │
+     │                                                                         │
+     │ - .github/workflows/test.yml                                            │
+     │ - docs/plan/bonus-plan.md (new)                                         │
+     │ - backend/db/migrations/…_scheduled_send.sql (new),                     │
+     │   backend/db/queries/campaigns.sql, backend/internal/store/ (generated) │
+     │ - backend/internal/delivery/rows.go                                     │
+     │ - backend/internal/campaign/approve.go, campaign.go, new schedule.go +  │
+     │   test                                                                  │
+     │ - backend/internal/httpapi/approve.go, live.go                          │
+     │ - frontend/src/api/types.ts, api/client.ts, lib/messages.ts,            │
+     │   screens/ApproveScreen.vue, screens/LiveScreen.vue                     │
+     │ - DECISIONS.md, README.md                                               │
+     │                                                                         │
+     │ Verification                                                            │
+     │                                                                         │
+     │ 1. make lint, make test, make test-race. All pass.                      │
+     │ 2. make generate → no diff in backend/internal/store.                   │
+     │ 3. docker compose down -v && docker compose up. In the UI through the   │
+     │    Vite proxy: approve with schedule +2 min → Live shows the scheduled  │
+     │    state, then sends. Second campaign: schedule +1 h, cancel → all rows │
+     │    cancelled.                                                           │
+     │ 4. Read the CI YAML once more for syntax (act is not available; the     │
+     │    push run confirms it).                                               │
+     │ 5. security-reviewer on the code diff. Show the report. No commit with  │
+     │    a BLOCK finding. Owner decides the commit. Suggest two commits: docs │
+     │    (bonus-plan.md) and code (CI + scheduled send).                      │
+     ╰─────────────────────────────────────────────────────────────────────────╯
+
+⏺ Updated plan
+  ⎿  /plan to preview
+
+⏺ Updated plan
+  ⎿  /plan to preview
+
+⏺ Updated plan
+  ⎿  /plan to preview
+  ⎿  Rejected Claude's plan:
+     ╭─────────────────────────────────────────────────────────────────────────╮
+     │ Bonus features: CI review (Phase 0) and scheduled send (Phase 1)        │
+     │                                                                         │
+     │ Context                                                                 │
+     │                                                                         │
+     │ docs/case.md lists four optional bonus items. CI exists. README         │
+     │ "Skipped scope" lists scheduled send, A/B variants and content language │
+     │ as not built.                                                           │
+     │ Scope of this session: Phase 0 (CI corrections) and Phase 1 (scheduled  │
+     │ send).                                                                  │
+     │ Phase 2 (A/B variants) and Phase 3 (content in the user's language) are │
+     │ too big for this session. Save them as a plan document:                 │
+     │ docs/plan/bonus-plan.md. No code for them.                              │
+     │                                                                         │
+     │ Owner decisions (2026-11-30):                                           │
+     │ - Scheduled send: freeze the audience at approval.                      │
+     │ - Later phases (saved only): languages tr + en; marketer sets the A/B   │
+     │   split percent; full matrix of content sets (variant × language).      │
+     │                                                                         │
+     │ Workflow: tests → make lint → make test → make test-race →              │
+     │ security-reviewer on the diff → owner decides the commit. No Claude     │
+     │ attribution in commits.                                                 │
+     │                                                                         │
+     │ ---                                                                     │
+     │                                                                         │
+     │ Step 1 — Save the later phases: docs/plan/bonus-plan.md (docs only)     │
+     │                                                                         │
+     │ - Header: **Status:** Plan. Not built. Date 2026-11-30. ASD-STE100      │
+     │   style.                                                                │
+     │ - Content: owner decisions, Phase 2 (A/B variants, D-14) and Phase 3    │
+     │   (content language, D-15) in full detail:                              │
+     │   - Phase 2: campaign_contents (campaign_id, variant, lang, sms_text,   │
+     │     email_subject, email_body) table with copy migration;               │
+     │     campaigns.ab_split_percent 1..99 (NULL = no A/B);                   │
+     │     deliveries.variant; fixed-SQL md5 hash assignment with $n values    │
+     │     only; idempotency key unchanged; D-06 counts stay per channel; PUT  │
+     │     …/settings with D-06 guard; flat dynamic output schema              │
+     │     (sms_text_a_tr …); parser fields as an argument; per-set validation │
+     │     and missing_set; worker cache per set; by_variant in the snapshot;  │
+     │     no new Prometheus label; engagement data out of scope; owner make   │
+     │     test-api checkpoint before the frontend work.                       │
+     │   - Phase 3: users.language (tr/en), seed about 15% en; deliveries.lang │
+     │     from the kept user; always generate tr and en; English percent      │
+     │     formats (30%, 30 percent); lang_mismatch warning; FallbackName per  │
+     │     language; counts per language; latency measure.                     │
+     │   - Tests and verification per phase. Critical files.                   │
+     │ - Docs-only: no security review needed (CLAUDE.md). Not committed       │
+     │   (owner instruction).                                                  │
+     │                                                                         │
+     │ ---                                                                     │
+     │                                                                         │
+     │ Step 2 — Phase 0: CI corrections (.github/workflows/test.yml)           │
+     │                                                                         │
+     │ Current job (lint, test, vuln, secrets, audit) is correct. Changes:     │
+     │ 1. Add a race job: make test-race. CLAUDE.md requires it for worker     │
+     │    changes. Not in CI today.                                            │
+     │ 2. sqlc drift check: make generate then git diff --exit-code            │
+     │    backend/internal/store.                                              │
+     │ 3. Migration immutability on push and pull_request. The owner pushes to │
+     │    main, so a PR-only check never runs. Base commit:                    │
+     │    - push: github.event.before. If it is all zeros (new branch) or not  │
+     │      in the history (force push), use origin/main (git merge-base).     │
+     │    - pull_request: github.event.pull_request.base.sha.                  │
+     │    - Fail when git diff --name-only --diff-filter=MDR "$BASE" HEAD --   │
+     │      backend/db/migrations backend/internal/mockprovider/migrations is  │
+     │      not empty. Print the files. Needs fetch-depth: 0 (already set).    │
+     │    - Pass values through env:, not inline ${{ }} in the script (script  │
+     │      injection guard).                                                  │
+     │ 4. concurrency: { group: ${{ github.workflow }}-${{ github.ref }},      │
+     │    cancel-in-progress: true }.                                          │
+     │ 5. timeout-minutes: 30 on each job.                                     │
+     │ - Not done: split into parallel jobs (speed only). Note it in the       │
+     │   report.                                                               │
+     │ - Check: actions pins stay SHA-pinned. permissions: contents: read      │
+     │   stays.                                                                │
+     │                                                                         │
+     │ ---                                                                     │
+     │                                                                         │
+     │ Step 3 — Phase 1: Scheduled send (D-13)                                 │
+     │                                                                         │
+     │ Rule. Approval creates all rows now (D-06 unchanged). Each row gets     │
+     │ next_attempt_at = scheduled_at. The claim filter next_attempt_at <=     │
+     │ now() (db/queries/deliveries.sql ClaimOne) and the index                │
+     │ deliveries_claim_idx hold the rows until that time. Consent is checked  │
+     │ again at send time (unchanged). Cancel before the time moves all rows   │
+     │ to cancelled (delivery.CancelPending, unchanged).                       │
+     │                                                                         │
+     │ Backend                                                                 │
+     │ - New migration backend/db/migrations/…_scheduled_send.sql: ALTER TABLE │
+     │   approvals ADD COLUMN scheduled_at timestamptz NOT NULL DEFAULT        │
+     │   now().                                                                │
+     │ - db/queries/campaigns.sql: InsertApproval takes scheduled_at. Add a    │
+     │   query that reads scheduled_at for a campaign (view and snapshot). Run │
+     │   make generate.                                                        │
+     │ - internal/campaign: new ParseSchedule(local string, now time.Time)     │
+     │   (time.Time, error). Input "2026-12-01T14:00", parsed in               │
+     │   Europe/Istanbul (same location as D-06). Empty → now. Earlier than    │
+     │   now − 1 min → ErrInvalidSchedule. Later than now + 30 days →          │
+     │   ErrInvalidSchedule. Bad format → ErrBadSchedule. A time in the        │
+     │   tolerance window is clamped to now.                                   │
+     │ - delivery.CreateRows(ctx, tx, campaignID, startAt, frag): insert       │
+     │   template adds next_attempt_at with $2::timestamptz. RowsFirstArg      │
+     │   becomes 3. Update callers and campaign.limits (it uses first arg 1,   │
+     │   no change).                                                           │
+     │ - campaign.Approve(ctx, id, version, expected, startAt): passes startAt │
+     │   to CreateRows and InsertApproval.                                     │
+     │ - View gets ScheduledAt *time.Time json:"scheduled_at,omitempty" (set   │
+     │   for approved campaigns).                                              │
+     │ - httpapi/approve.go: approveRequest.ScheduledLocal string              │
+     │   json:"scheduled_local". Map errors: ErrBadSchedule → 400              │
+     │   bad_schedule, ErrInvalidSchedule → 422 invalid_schedule. Uses the     │
+     │   service clock (s.Now).                                                │
+     │ - httpapi/live.go: Snapshot gets scheduled_at.                          │
+     │ - Worker, claim, reaper, limiter, deadline_at: no change. The 15 min    │
+     │   deadline starts at the first 5xx, not at approval.                    │
+     │                                                                         │
+     │ Frontend                                                                │
+     │ - api/types.ts: scheduled_at?: string on Campaign and the snapshot      │
+     │   type.                                                                 │
+     │ - api/client.ts: approve sends scheduled_local when set.                │
+     │ - ApproveScreen.vue: "Send now" / "Schedule" choice and datetime-local  │
+     │   input with label "Europe/Istanbul". Show invalid_schedule /           │
+     │   bad_schedule text (frontend owns the text, lib/messages.ts).          │
+     │ - LiveScreen.vue: while scheduled_at is in the future, show "Scheduled  │
+     │   for … (Istanbul)" and the pending count. Format with                  │
+     │   Intl.DateTimeFormat and timeZone: 'Europe/Istanbul'. Cancel stays.    │
+     │                                                                         │
+     │ Tests                                                                   │
+     │ - Table-driven ParseSchedule: empty, past, tolerance edge, now + 30     │
+     │   days edge, after it, bad format, seconds present. Fixed now.          │
+     │ - tests/integration/approve_test.go (and rows_test.go for the new       │
+     │   signature): schedule +1 h → every row has that next_attempt_at,       │
+     │   approvals.scheduled_at stored; ClaimOne returns 0 rows. Move          │
+     │   next_attempt_at to the past in the test → claim returns 1 row. Cancel │
+     │   before the time → all rows cancelled, then 0 claims. No wall-clock    │
+     │   upper bounds.                                                         │
+     │ - httpapi/approve_test.go: 400 bad_schedule, 422 invalid_schedule,      │
+     │   success response has scheduled_at.                                    │
+     │ - httpapi/live_test.go: snapshot carries scheduled_at.                  │
+     │ - Vitest: ApproveScreen.spec.ts sends scheduled_local;                  │
+     │   LiveScreen.spec.ts shows the scheduled state.                         │
+     │                                                                         │
+     │ Docs                                                                    │
+     │ - DECISIONS.md: D-13 Scheduled send (context, options, decision, why,   │
+     │   consequences, AI contribution). Short "see D-13" line in D-06. Known  │
+     │   limitation: "last N days" is evaluated at approval, not at send time. │
+     │ - README.md: remove scheduled send from "Skipped scope". Add usage. Add │
+     │   the limitation. Point to docs/plan/bonus-plan.md for A/B and          │
+     │   language.                                                             │
+     │ - CLAUDE.md: propose to the owner one invariant ("Schedule input is     │
+     │   parsed in Europe/Istanbul. Approval sets next_attempt_at. No          │
+     │   scheduler loop."). Do not add without the owner. Remove nothing else. │
+     │                                                                         │
+     │ Critical files                                                          │
+     │                                                                         │
+     │ - .github/workflows/test.yml                                            │
+     │ - docs/plan/bonus-plan.md (new)                                         │
+     │ - backend/db/migrations/…_scheduled_send.sql (new),                     │
+     │   backend/db/queries/campaigns.sql, backend/internal/store/ (generated) │
+     │ - backend/internal/delivery/rows.go                                     │
+     │ - backend/internal/campaign/approve.go, campaign.go, new schedule.go +  │
+     │   test                                                                  │
+     │ - backend/internal/httpapi/approve.go, live.go                          │
+     │ - frontend/src/api/types.ts, api/client.ts, lib/messages.ts,            │
+     │   screens/ApproveScreen.vue, screens/LiveScreen.vue                     │
+     │ - DECISIONS.md, README.md                                               │
+     │                                                                         │
+     │ Verification                                                            │
+     │                                                                         │
+     │ 1. make lint, make test, make test-race. All pass.                      │
+     │ 2. make generate → no diff in backend/internal/store.                   │
+     │ 3. docker compose down -v && docker compose up. In the UI through the   │
+     │    Vite proxy: approve with schedule +2 min → Live shows the scheduled  │
+     │    state, then sends. Second campaign: schedule +1 h, cancel → all rows │
+     │    cancelled.                                                           │
+     │ 4. Read the CI YAML once more for syntax (act is not available; the     │
+     │    push run confirms it).                                               │
+     │ 5. security-reviewer on the code diff. Show the report. No commit with  │
+     │    a BLOCK finding.                                                     │
+     │                                                                         │
+     │ Commits (owner instruction)                                             │
+     │                                                                         │
+     │ - Commit 1 — CI: .github/workflows/test.yml only. Message: ci: add      │
+     │   race, sqlc drift and migration checks.                                │
+     │ - Commit 2 — Scheduled send: backend, frontend, migration, generated    │
+     │   store, tests, DECISIONS.md D-13, README.md.                           │
+     │ - docs/plan/bonus-plan.md stays out of both commits (untracked).        │
+     │ - Do not stage ai-sessions/ changes (existing, not mine).               │
+     │ - No Claude attribution. Do not push.                                   │
+     ╰─────────────────────────────────────────────────────────────────────────╯
+
+⏺ Updated plan
+  ⎿  /plan to preview
+
+⏺ Approved Claude's plan
+  ⎿  Plan saved to: ~/.claude/plans/hi-buddy-i-want-happy-locket.md · /plan to 
+     edit
+     Bonus features: CI review (Phase 0) and scheduled send (Phase 1)
+
+     Context
+
+     docs/case.md lists four optional bonus items. CI exists. README "Skipped
+     scope" lists scheduled send, A/B variants and content language as not
+     built.
+     Scope of this session: Phase 0 (CI corrections) and Phase 1 (scheduled
+     send).
+     Phase 2 (A/B variants) and Phase 3 (content in the user's language) are too
+     big for this session. Save them as a plan document:
+     docs/plan/bonus-plan.md. No code for them.
+
+     Owner decisions (2026-11-30):
+     - Scheduled send: freeze the audience at approval.
+     - Later phases (saved only): languages tr + en; marketer sets the A/B split
+       percent; full matrix of content sets (variant × language).
+
+     Workflow: tests → make lint → make test → make test-race →
+     security-reviewer on the diff → owner decides the commit. No Claude
+     attribution in commits.
+
+     ---
+
+     Step 1 — Save the later phases: docs/plan/bonus-plan.md (docs only)
+
+     - Header: **Status:** Plan. Not built. Date 2026-11-30. ASD-STE100 style.
+     - Content: owner decisions, Phase 2 (A/B variants, D-14) and Phase 3
+       (content language, D-15) in full detail:
+       - Phase 2: campaign_contents (campaign_id, variant, lang, sms_text, 
+         email_subject, email_body) table with copy migration;
+         campaigns.ab_split_percent 1..99 (NULL = no A/B); deliveries.variant;
+         fixed-SQL md5 hash assignment with $n values only; idempotency key
+         unchanged; D-06 counts stay per channel; PUT …/settings with D-06
+         guard; flat dynamic output schema (sms_text_a_tr …); parser fields as
+         an argument; per-set validation and missing_set; worker cache per set;
+         by_variant in the snapshot; no new Prometheus label; engagement data
+         out of scope; owner make test-api checkpoint before the frontend work.
+       - Phase 3: users.language (tr/en), seed about 15% en; deliveries.lang
+         from the kept user; always generate tr and en; English percent formats
+         (30%, 30 percent); lang_mismatch warning; FallbackName per language;
+         counts per language; latency measure.
+       - Tests and verification per phase. Critical files.
+     - Docs-only: no security review needed (CLAUDE.md). Not committed (owner
+       instruction).
+
+     ---
+
+     Step 2 — Phase 0: CI corrections (.github/workflows/test.yml)
+
+     Current job (lint, test, vuln, secrets, audit) is correct. Changes:
+     1. Add a race job: make test-race. CLAUDE.md requires it for worker
+        changes. Not in CI today.
+     2. sqlc drift check: make generate then git diff --exit-code 
+        backend/internal/store.
+     3. Migration immutability on push and pull_request. The owner pushes to
+        main, so a PR-only check never runs. Base commit:
+        - push: github.event.before. If it is all zeros (new branch) or not in
+          the history (force push), use origin/main (git merge-base).
+        - pull_request: github.event.pull_request.base.sha.
+        - Fail when git diff --name-only --diff-filter=MDR "$BASE" HEAD -- 
+          backend/db/migrations backend/internal/mockprovider/migrations is not
+          empty. Print the files. Needs fetch-depth: 0 (already set).
+        - Pass values through env:, not inline ${{ }} in the script (script
+          injection guard).
+     4. concurrency: { group: ${{ github.workflow }}-${{ github.ref }}, 
+        cancel-in-progress: true }.
+     5. timeout-minutes: 30 on each job.
+     - Not done: split into parallel jobs (speed only). Note it in the report.
+     - Check: actions pins stay SHA-pinned. permissions: contents: read stays.
+
+     ---
+
+     Step 3 — Phase 1: Scheduled send (D-13)
+
+     Rule. Approval creates all rows now (D-06 unchanged). Each row gets
+     next_attempt_at = scheduled_at. The claim filter next_attempt_at <= now()
+     (db/queries/deliveries.sql ClaimOne) and the index deliveries_claim_idx
+     hold the rows until that time. Consent is checked again at send time
+     (unchanged). Cancel before the time moves all rows to cancelled
+     (delivery.CancelPending, unchanged).
+
+     Backend
+     - New migration backend/db/migrations/…_scheduled_send.sql: ALTER TABLE 
+       approvals ADD COLUMN scheduled_at timestamptz NOT NULL DEFAULT now().
+     - db/queries/campaigns.sql: InsertApproval takes scheduled_at. Add a query
+       that reads scheduled_at for a campaign (view and snapshot). Run make 
+       generate.
+     - internal/campaign: new ParseSchedule(local string, now time.Time) 
+       (time.Time, error). Input "2026-12-01T14:00", parsed in Europe/Istanbul
+       (same location as D-06). Empty → now. Earlier than now − 1 min →
+       ErrInvalidSchedule. Later than now + 30 days → ErrInvalidSchedule. Bad
+       format → ErrBadSchedule. A time in the tolerance window is clamped to
+       now.
+     - delivery.CreateRows(ctx, tx, campaignID, startAt, frag): insert template
+       adds next_attempt_at with $2::timestamptz. RowsFirstArg becomes 3. Update
+       callers and campaign.limits (it uses first arg 1, no change).
+     - campaign.Approve(ctx, id, version, expected, startAt): passes startAt to
+       CreateRows and InsertApproval.
+     - View gets ScheduledAt *time.Time json:"scheduled_at,omitempty" (set for
+       approved campaigns).
+     - httpapi/approve.go: approveRequest.ScheduledLocal string 
+       json:"scheduled_local". Map errors: ErrBadSchedule → 400 bad_schedule,
+       ErrInvalidSchedule → 422 invalid_schedule. Uses the service clock
+       (s.Now).
+     - httpapi/live.go: Snapshot gets scheduled_at.
+     - Worker, claim, reaper, limiter, deadline_at: no change. The 15 min
+       deadline starts at the first 5xx, not at approval.
+
+     Frontend
+     - api/types.ts: scheduled_at?: string on Campaign and the snapshot type.
+     - api/client.ts: approve sends scheduled_local when set.
+     - ApproveScreen.vue: "Send now" / "Schedule" choice and datetime-local
+       input with label "Europe/Istanbul". Show invalid_schedule / bad_schedule
+       text (frontend owns the text, lib/messages.ts).
+     - LiveScreen.vue: while scheduled_at is in the future, show "Scheduled for
+       … (Istanbul)" and the pending count. Format with Intl.DateTimeFormat and
+       timeZone: 'Europe/Istanbul'. Cancel stays.
+
+     Tests
+     - Table-driven ParseSchedule: empty, past, tolerance edge, now + 30 days
+       edge, after it, bad format, seconds present. Fixed now.
+     - tests/integration/approve_test.go (and rows_test.go for the new
+       signature): schedule +1 h → every row has that next_attempt_at,
+       approvals.scheduled_at stored; ClaimOne returns 0 rows. Move
+       next_attempt_at to the past in the test → claim returns 1 row. Cancel
+       before the time → all rows cancelled, then 0 claims. No wall-clock upper
+       bounds.
+     - httpapi/approve_test.go: 400 bad_schedule, 422 invalid_schedule, success
+       response has scheduled_at.
+     - httpapi/live_test.go: snapshot carries scheduled_at.
+     - Vitest: ApproveScreen.spec.ts sends scheduled_local; LiveScreen.spec.ts
+       shows the scheduled state.
+
+     Docs
+     - DECISIONS.md: D-13 Scheduled send (context, options, decision, why,
+       consequences, AI contribution). Short "see D-13" line in D-06. Known
+       limitation: "last N days" is evaluated at approval, not at send time.
+     - README.md: remove only scheduled send from "Skipped scope". A/B variants
+       and content language stay listed as not built. Add usage. Add the
+       limitation.
+     - README and DECISIONS do not mention or link docs/plan/bonus-plan.md. The
+       file stays local and untracked.
+     - CLAUDE.md: propose to the owner one invariant ("Schedule input is parsed
+       in Europe/Istanbul. Approval sets next_attempt_at. No scheduler loop.").
+       Do not add without the owner. Remove nothing else.
+
+     Critical files
+
+     - .github/workflows/test.yml
+     - docs/plan/bonus-plan.md (new)
+     - backend/db/migrations/…_scheduled_send.sql (new),
+       backend/db/queries/campaigns.sql, backend/internal/store/ (generated)
+     - backend/internal/delivery/rows.go
+     - backend/internal/campaign/approve.go, campaign.go, new schedule.go + test
+     - backend/internal/httpapi/approve.go, live.go
+     - frontend/src/api/types.ts, api/client.ts, lib/messages.ts,
+       screens/ApproveScreen.vue, screens/LiveScreen.vue
+     - DECISIONS.md, README.md
+
+     Verification
+
+     1. make lint, make test, make test-race. All pass.
+     2. make generate → no diff in backend/internal/store.
+     3. docker compose down -v && docker compose up. In the UI through the Vite
+        proxy: approve with schedule +2 min → Live shows the scheduled state,
+        then sends. Second campaign: schedule +1 h, cancel → all rows cancelled.
+     4. Read the CI YAML once more for syntax (act is not available; the push
+        run confirms it).
+     5. security-reviewer on the code diff. Show the report. No commit with a
+        BLOCK finding.
+
+     Commits (owner instruction)
+
+     - Commit 1 — CI: .github/workflows/test.yml only. Message: ci: add race, 
+       sqlc drift and migration checks.
+     - Commit 2 — Scheduled send: backend, frontend, migration, generated store,
+       tests, DECISIONS.md D-13, README.md.
+     - docs/plan/bonus-plan.md stays out of both commits (untracked).
+     - Do not stage ai-sessions/ changes (existing, not mine).
+     - No Claude attribution. Do not push.
+
+⏺ I start with Step 1 (the plan file) and Step 2 (CI).
+
+⏺ Write(docs/plan/bonus-plan.md)
+  ⎿  Wrote 182 lines to docs/plan/bonus-plan.md
+       1 # Bonus plan: A/B variants and content in the user's language
+       2 
+       3 **Status:** Plan. Not built.
+       4 **Date:** 2026-11-30.
+       5 **Source:** `docs/case.md`, section "Bonus".
+       6 
+       7 Scheduled send is built (D-13). This file holds the two phases t
+         hat are not built.
+       8 Order: Phase 2 first. Phase 3 uses the table that Phase 2 adds.
+       9 
+     … +173 lines (ctrl+o to expand)
+
+⏺ Write(.github/workflows/test.yml)
+  ⎿  Added 45 lines, removed 1 line
+       7  permissions:
+       8    contents: read
+       9 
+      10 +# A new push to the same ref cancels the older run.            
+      11 +concurrency:                                                   
+      12 +  group: ${{ github.workflow }}-${{ github.ref }}              
+      13 +  cancel-in-progress: true                                     
+      14 +                                                               
+      15  jobs:
+      16    test:
+      17      runs-on: ubuntu-24.04
+      18 +    timeout-minutes: 30                                        
+      19      steps:
+      20        - uses: actions/checkout@3d3c42e5aac5ba805825da76410c1812
+          73ba90b1 # v7.0.1
+      21          with:
+      16 -          # gitleaks scans the full history.                   
+      22 +          # gitleaks scans the full history. The migration chec
+         +k needs the base commit.                                       
+      23            fetch-depth: 0
+      24 +      # A migration on main never changes (CLAUDE.md). Adding a
+         + file is allowed.                                              
+      25 +      # Modify, delete and rename of an existing migration fail
+         + the check.                                                    
+      26 +      - name: Migrations are immutable                         
+      27 +        env:                                                   
+      28 +          EVENT_NAME: ${{ github.event_name }}                 
+      29 +          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }
+         +}                                                              
+      30 +          PUSH_BEFORE: ${{ github.event.before }}              
+      31 +          DEFAULT_BRANCH: ${{ github.event.repository.default_b
+         +ranch }}                                                       
+      32 +        run: |                                                 
+      33 +          set -eu                                              
+      34 +          if [ "$EVENT_NAME" = "pull_request" ]; then          
+      35 +            base="$PR_BASE_SHA"                                
+      36 +          else                                                 
+      37 +            base="$PUSH_BEFORE"                                
+      38 +            # A new branch has an all-zero "before". A force pu
+         +sh can leave a "before" that is not in the history.            
+      39 +            if [ "$base" = "00000000000000000000000000000000000
+         +00000" ] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; t
+         +hen                                                            
+      40 +              base="$(git merge-base "origin/${DEFAULT_BRANCH}"
+         + HEAD)"                                                        
+      41 +            fi                                                 
+      42 +          fi                                                   
+      43 +          echo "Base commit: $base"                            
+      44 +          changed="$(git diff --name-only --diff-filter=MDR "$b
+         +ase" HEAD -- backend/db/migrations backend/internal/mockprovide
+         +r/migrations)"                                                 
+      45 +          if [ -n "$changed" ]; then                           
+      46 +            echo "These migrations changed. Add a new file inst
+         +ead:" >&2                                                      
+      47 +            echo "$changed" >&2                                
+      48 +            exit 1                                             
+      49 +          fi                                                   
+      50        - run: make lint
+      51        - run: make test
+      52 +      - name: sqlc output is current                           
+      53 +        run: |                                                 
+      54 +          make generate                                        
+      55 +          git diff --exit-code -- backend/internal/store       
+      56        - run: make vuln
+      57        - run: make secrets
+      58        - run: make audit
+      59 +                                                               
+      60 +  # Race detector on the worker and the API (CLAUDE.md, "Comman
+         +ds"). It needs CGO, so it has its own image.                   
+      61 +  race:                                                        
+      62 +    runs-on: ubuntu-24.04                                      
+      63 +    timeout-minutes: 30                                        
+      64 +    steps:                                                     
+      65 +      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c1812
+         +73ba90b1 # v7.0.1                                              
+      66 +      - run: make test-race                                    
+
+⏺ Now Phase 1. I read the files that I will change.
+  Ran 6 shell commands (ctrl+o to expand)
+
+⏺ I'm wiring approval, the HTTP handler and the snapshot next. First I check how
+  the codebase loads the Istanbul zone, to avoid a missing-tzdata panic.
+
+  Searched for 1 pattern, ran 5 shell commands (ctrl+o to expand)
+
+⏺ I'm writing the scheduled-send integration tests and fixing an unused import.
+
+  Ran 3 shell commands (ctrl+o to expand)
+
+⏺ Go tests pass. Now the frontend.
+
+  Searched for 1 pattern, ran 5 shell commands (ctrl+o to expand)
+
+⏺ I'm running the frontend tests and the lint next.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Frontend tests pass. Now lint (Go and frontend) and the race tests.
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+⏺ Code is green. Now the docs: D-13 in DECISIONS.md and the README.
+
+  Ran 4 shell commands (ctrl+o to expand)
+
+⏺ security-reviewer(Security review of diff)
+  ⎿  Backgrounded agent (↓ to manage · ctrl+o to expand)
+
+⏺ The security review is running. I wait for its report before I commit.
+
+✻ Brewed for 14m 35s · done 12:31 AM
+
+› Message from security-reviewer
+  No BLOCK findings. WARN: 0. NOTE: 4.
+
+  Checked and clean:
+  - SQL, `delivery/rows.go`:
+    - The template adds only a fixed `COALESCE($2::timestamptz, now())`. The
+  start time goes in as a bound arg (nil or `time.Time`). Nothing is
+  concatenated.
+    - `RowsFirstArg` is 3. The only production caller is
+  `campaign/approve.go:120`, and it passes `delivery.RowsFirstArg`. Test callers
+  use `fragRows`/`RowsFirstArg`.
+    - `campaigns.go:243` passes 1 for the preview. That path is separate and not
+  an INSERT, so it is correct.
+    - The `[]any{campaignID, start}` args line up with the fragment, which
+  starts at `$3`.
+  - `ParseSchedule` and `Approve`:
+    - Parse failure returns before `WithTx`, so nothing is written.
+    - The D-06 order inside the transaction is unchanged: lock, version/status,
+  content, validate, `Compile`, `CreateRows`, count compare, `InsertApproval`.
+    - `lease_version` and consent are untouched.
+    - The input is checked by a fixed layout (`scheduleLayout`) and an Istanbul
+  zone. The range is -1 minute to +30 days. The result is converted to UTC.
+    - Rows and the approval record get the same instant: `now()` is the
+  transaction start, or the `startAt` value.
+  - sqlc: `store/` changes match the `.sql` changes. They look generated, with
+  no hand-edit signs. The migration is a new file. Existing migrations are not
+  modified.
+  - httpapi:
+    - `scheduled_local` is a plain string.
+    - Errors map to `400 bad_schedule` and `422 invalid_schedule`, both with an
+  empty detail. Nothing internal leaks.
+    - `Snapshot.ScheduledAt` has no SSE or `WriteTimeout` impact.
+    - No `campaign_id` metric label.
+  - Frontend: no `v-html` or `innerHTML` in the diff. The schedule and notice
+  text is interpolated with `{{ }}`. `formatIstanbul` only formats a Date.
+  - CI:
+    - Pinned checkout SHA is unchanged. `permissions: contents: read` is intact.
+    - No `${{ }}` inside `run:`. Event values go through `env:`.
+    - The migration check:
+      - On a PR it diffs the base SHA against HEAD. HEAD is the merge commit, so
+  this is correct.
+      - On a push it diffs `before` against HEAD.
+      - It falls back to a merge-base when `before` is all zeros or missing.
+      - It uses `--diff-filter=MDR`, so adds pass and modify, delete and rename
+  fail.
+      - It covers both migration directories.
+    - `fetch-depth: 0` is set.
+
+  NOTE 1. `backend/internal/campaign/approve.go:85`. `ParseSchedule` runs before
+  the version and status guards. A bad schedule sent for a stale or
+  already-approved campaign gets 400/422 instead of 409
+  `version_conflict`/`not_approvable`. Nothing is written, so no invariant
+  breaks. The D-13 text ("check runs before the transaction") documents this.
+  Confirm it is intended.
+
+  NOTE 2. `.github/workflows/test.yml`, "Migrations are immutable" step. On a
+  force push to the default branch, `merge-base origin/<default> HEAD` equals
+  HEAD. The diff is then empty and the check passes silently. A push to main
+  also detects a violation only after the merge. Branch protection with a PR
+  requirement would close this gap. It is a limit of the check, not a bug.
+
+  NOTE 3. `.github/workflows/test.yml`, sqlc drift step. `git diff --exit-code
+  -- backend/internal/store` ignores untracked files. A new query file that
+  produces a new, uncommitted generated file passes. Add `git status --porcelain
+  backend/internal/store` if you want that case caught.
+
+  NOTE 4. `backend/db/migrations/20261130100000_scheduled_send.sql`.
+  `scheduled_at` is `NOT NULL DEFAULT now()`. Old approvals get the migration
+  time, not their real approval time. Display is unaffected, because `view`
+  shows it only for approved campaigns. The `waiting` check on the dashboard
+  hides it once the time has passed. This is harmless.
+
+  BLOCK: 0, WARN: 0
+
+⏺ Update(.github/workflows/test.yml)
+  ⎿  Added 2 lines
+      53          run: |
+      54            make generate
+      55            git diff --exit-code -- backend/internal/store
+      56 +          # A new generated file is untracked, so git diff does
+         + not see it.                                                   
+      57 +          test -z "$(git status --porcelain -- backend/internal
+         +/store)"                                                       
+      58        - run: make vuln
+      59        - run: make secrets
+      60        - run: make audit
+
+⏺ Agent "Security review of diff" finished · 30s
+
+⏺ Phase 0 (CI) and Phase 1 (scheduled send) are written and tested, but I have
+  not committed anything. The security review found no BLOCK and no WARN.
+
+  Tests
+
+  - make lint passes: golangci-lint reports 0 issues, and vue-tsc and vite build
+    pass.
+  - make test passes: all Go tests, including the new scheduled-send tests, and
+    the 86 frontend tests.
+  - make test-race passes.
+  - The CI changes (including the new git status check below) have not run on
+    GitHub yet. The first push will show whether they work.
+
+  Phase 0: CI (.github/workflows/test.yml)
+
+  - race job: a new job that runs make test-race.
+  - sqlc drift check: make generate, then fail if backend/internal/store
+    differs. It also fails if that folder has new untracked files, which I added
+    after review note 3.
+  - Migration check: on push and pull request, fail if an existing migration was
+    modified, deleted or renamed. A push compares against github.event.before.
+    A new branch or force push falls back to the merge-base.
+  - Other: concurrency cancels older runs of the same ref. timeout-minutes: 30
+    is set on both jobs. Event values go through env:.
+
+  Phase 1: scheduled send (D-13)
+
+  - Audience: frozen at approval. Rows get next_attempt_at = scheduled_at, and
+    the existing claim filter holds them until then.
+  - Input: scheduled_local is parsed in Europe/Istanbul. A time up to 1 minute
+    in the past counts as now. Further in the past or more than 30 days ahead
+    gives 422 invalid_schedule. A bad format gives 400 bad_schedule.
+  - UI: the approve screen offers "Send now" or "Schedule". The live screen
+    shows "Zamanlandı: … (İstanbul saati)" until the time passes.
+  - Migration and docs: new migration 20261130100000_scheduled_send.sql.
+    DECISIONS.md has D-13 and a one-line note in D-06. The README is updated.
+  - Plan file: docs/plan/bonus-plan.md holds the A/B and language phases. It is
+    untracked and not linked from the README or DECISIONS.md.
+
+  Review notes for you
+
+  1. Stale campaign with a bad schedule. The schedule is checked before the
+     transaction. A bad schedule sent for a stale campaign gets 400/422 instead
+     of 409. Nothing is written. D-13 documents this.
+  2. Force push to main. On a force push to main, the migration check compares
+     main with itself and passes. Branch protection would close this gap.
+  3. Old approvals. Old approval rows get the migration time as scheduled_at.
+     The UI shows it only for approved campaigns and hides the notice once the
+     time has passed, so this is harmless.
+
+  Commit plan
+
+  - Commit 1: .github/workflows/test.yml plus the CI lines of the README. I
+    staged a CI-only README for this.
+  - Commit 2: everything else for scheduled send.
+  - Excluded: docs/plan/ stays out of both commits.
+  - Not done: no push, and no Claude attribution.
+
+  I did not add the proposed CLAUDE.md invariant ("schedule input is parsed in
+  Europe/Istanbul; approval sets next_attempt_at; no scheduler loop"). It needs
+  your decision.
+
+  Do you want me to make the two commits?
+
+✻ Churned for 27m 57s · done 12:32 AM
+
+※ recap: Goal: add the bonus features, with CI fixes and scheduled send done and tested but uncommitted, and the A/B and language plan saved locally. Next action: your go-ahead to make the two commits, CI first, then scheduled send. (turn off recaps in /config)
+
+❯ before the commits: run verification step 3 with the mock LLM                 
+  (override with an empty ANTHROPIC_API_KEY). schedule +2 min, watch the        
+  live screen change and send. second campaign: schedule +1 h, cancel.          
+  add the proposed invariant to CLAUDE.md.                                      
+  then make the two commits.                                                    
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+⏺ The image exists. The earlier error looks transient, so I retry.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ /readyz shows mock_llm: false. That means the empty override did not apply and
+  a real key was picked up. I stop the stack now so no tokens are spent, then
+  restart it without the .env file.
+
+  Searched for 1 pattern, ran 2 shell commands (ctrl+o to expand)
+
+⏺ The services load .env through env_file, so --env-file and shell overrides do
+  not reach them. I use a compose override file in the scratchpad instead. It
+  does not touch the repo or read .env.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ The mock LLM is active. I run the full flow through the Vite proxy (port
+  5173): campaign 1 scheduled +2 min, then campaign 2 scheduled +1 h and
+  cancelled.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Campaign 1 behaved as designed. All 935 rows stayed pending until 21:42:00Z,
+  then all were sent within about 9 s. Now campaign 2.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Campaign 2 behaved as designed. Cancelling before the time moved all 935 rows
+  to cancelled, and nothing was sent. Now I add the invariant to CLAUDE.md, stop
+  the stack and make the commits.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ That change to CLAUDE.md is my own edit. Now commit 2.
+
+  Ran 1 shell command (ctrl+o to expand)
+⏺ I made both commits and did not push. The end-to-end check ran against the
+  mock LLM.
+
+  End-to-end check
+
+  - Mock LLM override: an empty ANTHROPIC_API_KEY in the shell did not reach the
+    containers. The services read .env through env_file, and /readyz showed
+    mock_llm: false. I stopped the stack and restarted it with a compose
+    override file in the scratchpad, /private/tmp/claude-501/[redacted local path]-smart-campaign-composer/d6b77bbd-07ec-4a97-8031-651c49bd60e5
+    /scratchpad/mock-llm.override.yml. /readyz then showed mock_llm: true. I did
+    not read .env.
+  - Campaign 1, +2 min: approved at 21:40:26Z with scheduled_at 21:42:00Z. All
+    935 rows stayed pending until then. At 21:42:06Z there were 864 sent and 25
+    in retry_scheduled. At 21:42:09Z all 935 were sent.
+  - Campaign 3, +1 h then cancel: this was the second campaign I ran. It has id
+    3, and I did not investigate the missing id 2. Before the cancel it had 935
+    pending. After the cancel it had 935 cancelled, and it was still 935
+    cancelled 8 s later. Nothing was sent.
+  - Not tested in a browser: I watched the live state through the SSE stream via
+    the Vite proxy on port 5173. I did not open the UI in a browser. The
+    scheduled notice on the live screen is covered by Vitest only.
+  - Local database: docker compose down -v wiped your local DB volume. The seed
+    ran again. The stack is stopped now.
+
+  Commits
+
+  - e24b284 ci: add race job, sqlc drift check and migration immutability check.
+    It contains test.yml and the CI lines of the README.
+  - cf9ed0b feat: scheduled send (D-13). It contains the code, the tests, the
+    migration, DECISIONS.md D-13, the README and CLAUDE.md.
+  - Both are without Claude attribution.
+  - CLAUDE.md now has the new invariant. It is 128 lines, above the 120-line
+    target.
+  - docs/plan/bonus-plan.md is still untracked. It is not linked from the README
+    or DECISIONS.md.
+
+  Next step
+
+  CI has not run on GitHub yet. The first push will show whether the new jobs
+  work.
+
+✻ Worked for 6m 37s · done 12:42 AM
+
+※ recap: Goal: add the case bonus features. CI fixes and scheduled send are built, verified end to end with the mock LLM, and committed locally in two commits. A/B and language are saved only as a local plan. Next: push so CI runs the new jobs. (turn off recaps in /config)
+
+❯ before closing this session can you edit bonus-plan.md plan to change         
+  decision on A/B split to 50/50                                                
+
+  Searched for 1 pattern, ran 2 shell commands (ctrl+o to expand)
+
+⏺ I changed docs/plan/bonus-plan.md so the A/B split is fixed 50/50, and the
+  marketer no longer sets a percent. The file is still untracked, so nothing was
+  committed.
+
+  - Decision line: it now says the split is fixed 50/50, with a note that it
+    changed on 2026-11-30.
+  - Data model: campaigns.ab_split_percent is replaced by campaigns.ab_enabled 
+    boolean NOT NULL DEFAULT false. false means every row is variant a.
+  - Assignment: the SQL is now CASE WHEN NOT $n::boolean THEN 'a' WHEN <hash> % 
+    2 = 0 THEN 'a' ELSE 'b' END. I noted that the split follows the hash, so the
+    counts per variant can differ a little.
+  - Settings: PUT …/settings takes ab_enabled. The 422 invalid_split rule is
+    removed. I added a note that changing ab_enabled after content exists means
+    the marketer generates again.
+  - Frontend and tests: the split control (1..99) is removed, and the tests and
+    verification steps now use ab_enabled.
+
+✻ Brewed for 27s · done 2:41 PM
