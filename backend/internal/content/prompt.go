@@ -27,7 +27,8 @@ Rules:
 - When you use {{first_name}}, count it with the name length given in the message.
 - Write the discount only in the format of the language. tr: %N (for example %30). en: N% (for example 30%) or N percent. Do not write any other percentage.
 - When discount_percent is 0, do not write any percentage and do not invent a discount.
-- Do not write a URL, a link or a domain name.`
+- Do not write a URL, a link or a domain name.
+- Write only facts that are in the brief. Do not invent a deadline, a time limit, a stock limit, free shipping, a guarantee, a price or an urgency claim. Do not write "limited offer" or a similar phrase unless the brief says it.`
 
 func userPrompt(in Input) string {
 	var b strings.Builder
