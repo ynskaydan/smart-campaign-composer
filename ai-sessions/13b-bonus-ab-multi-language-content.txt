@@ -1,0 +1,805 @@
+▗ ▗   ▖ ▖  Claude Code v2.1.332
+           Sonnet 5.5 · Claude Team
+ ▘▘   ▝▝   ~/Desktop/workspace/smart-campaign-composer
+
+⚠ Your login expires in 2 days · run /login to renew
+
+❯ /model                                                                        
+  ⎿  Set model to Sonnet 5.5 and saved as your default for new sessions
+
+❯ Build bonus-plan.md file. Develop phase 2 and stop i will review after that   
+  you can continue for phase 3. After all phases development we need to check   
+  all things and make e2e tests.                                                
+
+⏺ I will read the case brief and the existing plan files first.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ A bonus-plan.md already exists in docs/plan/ (untracked). I will read it.
+
+  Read 1 file, ran 1 shell command (ctrl+o to expand)
+
+⏺ The plan file exists. I now build Phase 2. I read the memory notes and the
+  code first.
+
+  Searched for 1 pattern, read 3 files, listed 1 directory, ran 2 shell commands (ctrl+o to expand)
+
+⏺ I am reading the code of Phase 2. Next I read the worker handler, the HTTP
+  layer and the mock LLM.
+
+  Searched for 1 pattern, ran 5 shell commands (ctrl+o to expand)
+
+⏺ Docker works, so make generate works. I start with the migration and the
+  queries.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Store code is generated. Now the content package.
+
+  Ran 6 shell commands (ctrl+o to expand)
+
+⏺ Content tests mostly pass. I fix one test string that my replace missed, then
+  add the new content tests.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ content is done. Now delivery: fan-out with the variant expression, Stats, and
+  the worker.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Now the campaign package.
+
+  Ran 4 shell commands (ctrl+o to expand)
+
+⏺ Production code builds. Now the mock LLM. I check how the mock tests use it.
+
+  Ran 6 shell commands (ctrl+o to expand)
+
+⏺ I am fixing the httpapi tests for the new API shape. After that I fix the
+  integration tests.
+
+  Ran 4 shell commands (ctrl+o to expand)
+
+⏺ Now the integration tests. I check what breaks.
+
+  Ran 6 shell commands (ctrl+o to expand)
+
+⏺ Everything compiles. I run the Go test suite in Docker now.
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+⏺ All pass. Now the new PostgreSQL tests. I check the test harness first.
+
+  Ran 4 shell commands (ctrl+o to expand)
+
+⏺ Now I write the Phase 2 PostgreSQL and worker tests.
+
+  Ran 3 shell commands (ctrl+o to expand)
+
+⏺ The tests pass on the first run. I confirm the new tests really ran.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Backend Phase 2 is done and tested. Now the frontend. I read the current
+  screens and types.
+
+  Listed 1 directory, ran 5 shell commands (ctrl+o to expand)
+
+⏺ Now I write the frontend changes: types, client, messages, store.
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Now the ContentScreen rewrite with A/B toggle and tabs.
+
+  Ran 6 shell commands · 1 failed (ctrl+o to expand)
+
+⏺ I fix the last type errors in the specs. Then I add the new frontend tests
+  (toggle, tabs, per-variant counts).
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+⏺ Four tests are failing: one from a real expectation change caused by my new
+  variants field, one from a spacing glitch in my template, and two from tests
+  clicking submit in a detached form. I'm fixing all four now. · summary
+
+  Ran 4 shell commands (ctrl+o to expand)
+
+⏺ Tests, lint and race all pass. Now the docs: DECISIONS.md (D-14) and README. I
+  read the D-13 format first.
+
+  Ran 4 shell commands (ctrl+o to expand)
+
+⏺ The full suite runs once more, and the security-reviewer agent reviews the
+  diff at the same time.
+
+⏺ security-reviewer(Security review of Phase 2 diff)
+  ⎿  Backgrounded agent (↓ to manage · ctrl+o to expand)
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ While the reviewer works, I check whether a real-stack smoke test is possible
+  without touching the owner's dev data.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+› Message from security-reviewer
+  Review of the A/B variants change (D-14). I read the diff and the untracked
+  files by static reading only. I did not run tests or builds. I did not open
+  the frontend diff or the new tests in detail. The frontend check was a grep
+  for `v-html` and `innerHTML` in the diff.
+
+  BLOCK: none.
+
+  WARN
+
+  1. [redacted: local path]/backend/db/queri
+  es/campaigns.sql (DeleteCampaignContents, InsertCampaignContent)
+     - Rule: D-06 says every query that changes campaign content uses `WHERE id
+  AND version AND status IN ('draft','needs_review')` and `version+1`. These two
+  queries change content with no guard.
+     - The only caller is `campaign.save`. It calls them after the guarded
+  `SaveContent` succeeds, in the same transaction. That update holds the row
+  lock, and Approve waits on the same lock through `LockCampaign`. So the
+  current code is safe.
+     - Failure scenario: a future caller runs `DeleteCampaignContents` or
+  `InsertCampaignContent` outside `save`. It can then rewrite the sets of an
+  approved campaign. The table has no DB-level protection, such as a trigger,
+  and `ListCampaignContents` is read live.
+     - The worker caches the bundle per campaign, so a worker could also send a
+  mix of old and new text.
+     - Suggested fix: add a comment on both queries saying they are callable
+  only from the guarded transaction. The DB-level protection is optional.
+
+  2. [redacted: local path]/backend/internal
+  /campaign/campaign.go (EditContent) and [redacted: local path]/Desktop/workspace/sma
+  rt-campaign-composer/backend/internal/httpapi/campaigns.go (editContent)
+     - The handler rejects `sets == null`, but `sets: []` passes.
+  `checkEditSets` accepts an empty list. `save` then deletes all sets, stores
+  `content_source='human'` and sets status `needs_review`. This is blocked at
+  approval with `missing_set`, so it is not an invariant break.
+     - Side effect: the campaign ends up with `content_source` set and zero
+  sets. Down migration step: `ADD CONSTRAINT campaigns_content_source_set CHECK
+  ((content_source IS NULL) = (sms_text IS NULL))` fails for such a row, because
+  there is no (a,tr) row to copy back. The Down migration aborts.
+     - Failure scenario: `PUT .../content
+  {"version":1,"discount_percent":10,"sets":[]}`, then a migration rollback.
+     - Suggested fix: reject an empty set list with `invalid_sets`. Or make Down
+  tolerate the row, for example by setting `content_source=NULL` where no
+  (a,tr) row exists.
+
+  NOTE
+
+  3. [redacted: local path]/backend/db/migra
+  tions/20261201100000_ab_variants.sql, Down
+     - Down drops variant b texts and the b assignments in `deliveries.variant`.
+  This loss is inherent in the change and is acceptable.
+     - Up: the copy step uses `COALESCE(...,'')` for the email fields. This is
+  sane because the old check required both fields to be null or both non-null.
+     - The old constraint name `campaigns_content_source_set` exists in
+  `20261128120000_content_source.sql`, so the DROP in Up is valid.
+     - No old migration is edited.
+
+  4. [redacted: local path]/backend/internal
+  /campaign/campaign.go (SaveSettings)
+     - A draft with valid variant-a content stays `draft` after `ab_enabled` is
+  set to true, although variant b is missing. The view returns a `missing_set`
+  block issue, and Approve blocks. This matches the comment and the documented
+  behaviour.
+     - Confirm the UI disables the Approve button on any block issue, not on
+  status alone.
+
+  Checked and clean
+
+  - SQL fan-out (`[redacted: local path]/bac
+  kend/internal/delivery/rows.go`)
+    - `variantExpr` is a constant. Only `$1` and `$3` are values.
+    - Args order is campaignID, start, abEnabled, then the segment args.
+    - The only `segment.Compile` caller (`[redacted: local path]/Desktop/workspace/sma
+  rt-campaign-composer/backend/internal/campaign/approve.go`, line 127) uses
+  `delivery.RowsFirstArg` (4), so numbering is consistent.
+    - `$1::bigint` is used consistently.
+    - `bit(32)::bigint` gives a non-negative value, so the hash parity gives a
+  stable 50/50 split.
+    - The same hash serves both channels for one user.
+    - There is no second audience query. `CountByVariant` only counts the rows
+  of the same transaction.
+  - `Fragment{` literals appear only in `internal/segment` (`all.go`,
+  `compile.go`).
+  - LLM output and SQL
+    - Schema field names come from `FieldName` over the fixed `knownSets` table.
+    - `parse` in `generate.go` rejects unknown fields.
+    - The mock maps schema properties back to the known table only.
+    - HTTP edit sets are validated against `KnownSet` and the required list.
+  They are only stored as parameters, never placed in SQL text.
+    - `variant` and `lang` also have DB CHECK constraints.
+  - D-06 atomicity and races
+    - `SaveContent` and `SaveSettings` keep the `version`, `status IN
+  ('draft','needs_review')` and `version+1` guards.
+    - `save` runs the campaign update, the delete and the inserts in one
+  `WithTx`.
+    - Approve takes `LockCampaign`, re-reads `ab_enabled` and the sets in the
+  same transaction (`inTx.DB = tx`), and validates with `ValidateSets`.
+    - A concurrent edit blocks on the row lock, then gets 0 rows and returns
+  `ErrConflict`.
+    - `SaveSettings` is a single guarded update.
+  - Worker (`[redacted: local path]/backend/
+  internal/delivery/worker.go`)
+    - The set is picked from `row.Variant`.
+    - A missing set goes through the fenced `MarkFailed` with `lease`, then
+  `settle`.
+    - The consent recheck still happens before.
+    - The lease and counter logic is unchanged.
+    - Content is cached by campaign, which is safe after approval (D-06).
+  - HTTP
+    - The new PUT `/settings` route is on the `api` mux, so it has the auth
+  middleware.
+    - `decodeBody` uses `DisallowUnknownFields`, `MaxBytesReader` (16 KB) and a
+  trailing-data check.
+    - Both handlers require `version` and the other fields.
+    - Set validation is in the service.
+    - There is no `WriteTimeout` change.
+  - Frontend: no `v-html` or `innerHTML` in the diff.
+  - No `campaign_id` label in metrics. `variant` is not added as a metric label
+  either.
+  - No change to `go.mod` or `package.json`.
+  - No hand edit seen in `internal/store`. The sqlc output follows the query
+  changes. I did not run `make generate`, so check that the CI drift check
+  passes.
+
+  BLOCK: 0, WARN: 2
+
+⏺ Agent "Security review of Phase 2 diff" finished · 54s
+
+⏺ The reviewer found 0 BLOCK and 2 WARN. I fix both: reject an empty set list,
+  and document the guard on the two unguarded queries.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Phase 2 (A/B variants) is built and tested. I stopped here for your review and
+  did not start Phase 3. Nothing is committed.
+
+  State
+
+  - docs/plan/bonus-plan.md already existed (untracked), so I did not rewrite
+    it.
+  - make test passes (Go and 102 Vitest tests). make lint passes. make test-race
+    passes.
+  - make generate was re-run after the last query edit.
+  - The security-reviewer agent found 0 BLOCK and 2 WARN.
+    - WARN 1: the two content queries that delete and insert sets have no D-06
+      guard. They are safe today, because only the guarded transaction calls
+      them. I added comments saying so.
+    - WARN 2: an edit with an empty sets list passed validation. It would have
+      blocked the Down migration. It now returns invalid_sets, with a test.
+
+  What changed
+
+  - Migration 20261201100000_ab_variants.sql:
+    - It adds the campaign_contents table.
+    - It copies old content as set (a, tr).
+    - It drops the content columns from campaigns.
+    - It adds ab_enabled and deliveries.variant.
+  - Assignment: a fixed SQL expression in the fan-out. It uses the md5 of
+    campaign_id:user_id, and the parity of the first 8 hex digits picks a or b.
+    A test proves it equals the Go crypto/md5 value.
+  - Settings: PUT /api/campaigns/{id}/settings sets ab_enabled, with the D-06
+    guard.
+  - Content endpoint: PUT …/content now takes sets and discount_percent.
+  - Content package:
+    - It generates all required sets in one call, with a flat schema and field
+      names from a fixed table.
+    - It validates each set, labels issues with the set, and names the set in
+      the repair prompt.
+    - A missing set blocks approval with missing_set.
+  - Mock LLM: it writes variant B with a different angle and the same facts.
+  - Worker and dashboard: the worker picks the text by row.Variant. The approval
+    result adds variants, and the live snapshot adds by_variant.
+  - Frontend:
+    - ContentScreen has the A/B switch and variant tabs, with a flag on a tab
+      that has a block.
+    - ApproveScreen previews each variant.
+    - LiveScreen has a bar per variant.
+  - Docs: I added a D-14 entry to DECISIONS.md, marked Proposed, plus three
+    Verification-log rows. I also updated the README.
+
+  Decisions for you
+
+  1. Real-API check: make test-api (TestAPIContentABStreamsTextDelta) is
+     pending, and I did not run it. The A/B schema has 7 properties. The
+     DECISIONS.md log row says "not checked yet". The plan wanted this check
+     before the frontend work. I built the frontend anyway, because you asked
+     for all of Phase 2. If the API rejects the schema, the content call
+     changes. Please paste the output so I can fill the first_delta and latency
+     numbers.
+  2. BuildMessage unchanged: the plan said BuildMessage picks the set. I left it
+     as it was, and the worker picks the set instead. Phase 3 will need the
+     language there.
+  3. No per-variant counts before approval: the rows do not exist yet. Counts
+     per variant show in the approval result and on the live screen. The approve
+     screen shows an explanatory note.
+  4. Settings leave the status alone: turning A/B on does not change a draft's
+     status. The approve button closes on any block issue.
+  5. D-14 text: the entry in DECISIONS.md waits for your approval. I did not
+     touch CLAUDE.md. I propose these invariants: a content write must happen in
+     the same transaction as the guarded SaveContent, and the A/B hash
+     expression is fixed SQL. Say if you want them added.
+  6. No stack run: I did not run docker compose up, because it would migrate
+     your dev volume. The end-to-end check through the Vite proxy is still open.
+
+  I will start Phase 3 when you approve Phase 2.
+
+✻ Cooked for 21m 4s · done 3:13 PM
+
+❯ you can continue with phase 3                                                 
+
+⏺ I start Phase 3. First I read the seed code and the places that use the
+  percent parser.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Migration and queries first.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Now the content package: English sets, per-language percent formats,
+  lang_mismatch, and fallback names.
+
+  Searched for 1 pattern, ran 3 shell commands · 1 failed (ctrl+o to expand)
+
+⏺ Now the prompt, then the fallback-name wiring and the audience/fan-out lang.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Now the mock LLM (English texts) and the seed.
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+⏺ Failures are the expected ones: the required sets changed. I update those
+  tests and add the Phase 3 content tests.
+
+  Ran 3 shell commands (ctrl+o to expand)
+
+⏺ Now the render, snapshot and seed tests.
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+⏺ Now the integration tests. I update the helpers first, then check what fails.
+
+  Searched for 1 pattern, ran 3 shell commands (ctrl+o to expand)
+
+⏺ Now the new Phase 3 integration tests.
+
+  Ran 3 shell commands (ctrl+o to expand)
+⏺ Backend is green. I update the real-API test for 12 fields, then do the
+  frontend.
+
+  Ran 6 shell commands (ctrl+o to expand)
+
+⏺ Frontend tests printed nothing in my filter. I check the raw output.
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+⏺ Docs: D-15, Verification-log rows and README.
+
+  Searched for 1 pattern, ran 2 shell commands (ctrl+o to expand)
+
+⏺ security-reviewer(Security review of Phase 3 changes)
+  ⎿  Backgrounded agent (↓ to manage · ctrl+o to expand)
+
+⏺ The security reviewer is running on the Phase 3 changes. I will report when it
+  finishes.
+
+✻ Churned for 13m 19s · done 3:27 PM
+
+› Message from security-reviewer
+  Phase 3 (D-15) review, diff-only. I ran no tests and did not read `.env`. No
+  BLOCK findings. 1 WARN, 3 NOTE.
+
+  **WARN**
+
+  1. `backend/internal/content/validate.go` (`percentRe`, the `percent` block in
+  `findPercents`): English discount wording is detected only as `<digits>
+  percent`. These forms are not detected:
+     - spelled numbers ("fifty percent off")
+     - "50 per cent"
+     - "50 pct" or "50 pc"
+     - "half off"
+     - "percent 50"
+
+     Failure scenario: brief says 30%. The LLM writes the en set "Get 50 per
+  cent off", or "fifty percent off". `findPercents` finds nothing, so no
+  `other_percentage` block is raised. If another field of the set has a valid
+  `30%`, `found` is satisfied and a wrong discount passes the D-05 LLM block.
+  D-15 makes en text an LLM output path, which widens this gap. Turkish "elli
+  yüzde" and "yarı fiyatına" already had the same gap. Options are to accept it
+  as a known limitation and log it in DECISIONS.md, or to add "per cent" and
+  "pct" to `percentRe`.
+
+  **NOTE**
+
+  2. `backend/cmd/seed/generate.go` (`assignLanguages`): the other seed data is
+  unchanged in structure, and the generator is separate and runs last. It does
+  rewrite the `first_name` of about 15% of users, because some are `en` and get
+  an English name. That is a data change, not only an added column.
+     - A dedupe group can mix `tr` and `en` users. The kept user is the lowest
+  `user_id`, so its language and name are used (per D-07 and D-15). This is
+  consistent but worth knowing.
+     - No secrets in the seed.
+
+  3. `backend/internal/content/validate.go` (`turkishLetters`, `lang_mismatch`):
+  the check runs one way only. It flags an en text with `ş ğ ı İ Ş Ğ`.
+     - It misses ü, ö and ç.
+     - It does not flag a tr set that holds English text.
+     - It is a warning in both modes and does not early-return, so the fact
+  checks still run. It cannot weaken any block.
+
+  4. `backend/db/migrations/20261201100000_ab_variants.sql` (Phase 2, Down
+  part): Down drops `campaign_contents`, so every set except `a/tr` is lost.
+  Rows with empty strings (via COALESCE) become `''`, not NULL, on the restored
+  email columns. The `user_language` Down part is clean (it drops
+  `deliveries.lang`, then `users.language`).
+
+  **Checked, no finding**
+
+  - **(1) Audience:** the template adds only the fixed fragment `u.language AS
+  lang`. The preview and the fan-out still use the same audience function.
+  `RowsFirstArg=4` shifts the segment placeholders correctly: `$1` is the
+  campaign id, `$2` the start time, `$3` `ab_enabled`. `variantExpr` is a fixed
+  string with only `$1` and `$3` as values.
+  - **(2) lang and variant values:** the fan-out writes `a.lang` from
+  `users.language`, which has a `CHECK ('tr','en')`. Variant is computed in SQL
+  from a hash, and `deliveries.variant` has a `CHECK ('a','b')`. Nothing from
+  the request or the LLM reaches SQL text. In the stored sets,
+  `campaign_contents` has `CHECK` constraints on variant and lang.
+  `content.KnownSet` is enforced in `Generate` and in `campaign.go:245`.
+  `Decode` rejects unknown fields.
+  - **(3) Percent parser:** Go RE2 is linear, so no catastrophic backtracking.
+  The `beforeRe` calls are O(n) each, and text is bounded. `normalize` (NFKC
+  plus zero-width and soft-hyphen removal) is still applied to every field
+  before `findPercents`. The `Lang` that sets accepted formats comes from the
+  stored set key, not from the text. The en set rejects `%30` and `yüzde 30`
+  (format block). The tr set rejects `30 percent` (format block). `discount==0`
+  with "0 percent" blocks as other.
+  - **(5) Worker:**
+    - The set is found by `(row.Variant, row.Lang)`.
+    - A missing set calls `MarkFailed` with `errNoContentSet`. The error goes
+  through `settle` and the fenced lease.
+    - `BuildMessage` uses `c.Lang` for the fallback name (Turkish "Müşterimiz",
+  English "Customer").
+    - Lease logic is unchanged.
+    - `EffectiveLimits` floors the name budget at the longest fallback.
+  - **(7) Frontend:** no `v-html` anywhere in `frontend/src`. LLM text is
+  rendered only through interpolation or textarea. `IssueList` and `LiveScreen`
+  use only code-to-text mapping.
+  - **(9) Dependencies and metrics:** no `go.mod` or `package.json` change. No
+  Prometheus label added. `deliveries_total` handling is untouched.
+  - **Other:** `lang_mismatch` and `missing_set` are mapped in the frontend
+  (`frontend/src/lib/messages.ts`), so the API returns codes only. `missing_set`
+  blocks at approval.
+
+  BLOCK: 0, WARN: 1
+
+⏺ The reviewer found 0 BLOCK and 1 WARN. I add per cent to the detection, with a
+  test, and log the spelled-number gap as a known limitation.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Agent "Security review of Phase 3 changes" finished · 1m 6s
+
+⏺ The failing case is mine: 30 per cent was classed as the accepted percent
+  form. The plan accepts only 30 percent, so I make per cent detected but not
+  accepted.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Phase 3 (content in the user's language) is built and tested. Nothing is
+  committed. I stopped before the full check and the end-to-end tests, as you
+  described.
+
+  State
+
+  - make test passes: Go, including the PostgreSQL tests, and 109 Vitest tests.
+  - make lint passes.
+  - make test-race passed before the last change. That change was one line in
+    the percent parser. I re-ran only the Go suite (make test-go) and make lint
+    after it. I did not re-run make test-race.
+  - The security-reviewer agent found 0 BLOCK and 1 WARN.
+    - The WARN: the English percent detection read <digits> percent only, so "50
+      per cent" could hide a wrong discount.
+    - The fix: per cent is now detected. It is not an accepted format, so 30 per
+      cent gives percent_format.
+    - Not fixed: spelled numbers ("fifty percent") and "pct" are still not
+      found. Turkish already had the same gap. I logged it as a known limitation
+      in D-15.
+
+  What changed
+
+  - Migration 20261201110000_user_language.sql: it adds users.language and
+    deliveries.lang, both default tr, with a CHECK on tr and en.
+  - Audience and fan-out:
+    - The audience query now selects the language of the kept user. The preview
+      count and the fan-out still share one audience function.
+    - The fan-out writes lang to each delivery row. In a dedupe group with mixed
+      languages, the lowest user_id decides. Both orders are tested.
+  - Content package:
+    - Required sets are now always tr and en: two sets, or four with A/B. That
+      means 12 strings in one call.
+    - English accepts 30% and 30 percent. %30 and yüzde 30 give percent_format
+      in an English set. Turkish rules are unchanged, and 30 percent is rejected
+      there.
+    - lang_mismatch warns when an English text has ş ğ ı İ. It never blocks.
+    - Fallback names are "Müşterimiz" and "Customer". The name budget uses the
+      longest of both.
+    - The mock LLM writes English texts.
+  - Worker and dashboard: the worker picks the set by variant and language. A
+    missing set is a permanent failure, so no text in another language is sent.
+    The approval result adds languages, and the live snapshot adds by_lang.
+  - Seed: about 15% of users get en and an English first name. The draw uses its
+    own seeded generator after all other data. The other seed data does not
+    change, except the first names of the users who became en.
+  - Frontend:
+    - ContentScreen has tabs A-TR, A-EN, B-TR, B-EN. The B tabs show only with
+      A/B.
+    - ApproveScreen shows a preview for each set.
+    - LiveScreen has language bars and the counts per language from the
+      approval.
+    - The percent hints name the right formats for each language.
+  - Tests I changed: Phase 2 expectations moved from 1 or 2 sets to 2 or 4. The
+    oneSetEdit helper now sends both languages.
+  - Docs:
+    - I added a D-15 entry to DECISIONS.md, marked Proposed, plus
+      Verification-log rows.
+    - The README now lists all four bonus items as built. It also tells the user
+      to run docker compose down -v, because an old volume has only Turkish
+      users.
+
+  Decisions for you
+
+  1. Real-API check: make test-api is still pending. I did not run it.
+     TestAPIContentABStreamsTextDelta now covers the 12-field schema, and I
+     marked that row "not checked yet". Please paste the output. I need
+     first_delta and time for the README "LLM latency". If it is too slow, D-15
+     already names one call per language as the fallback.
+  2. Approval screen: it cannot show counts per variant or per language before
+     approval, because the rows do not exist yet. The counts come in the
+     approval result and on the live screen. The screen has a note that explains
+     this.
+  3. Texts waiting for your approval: D-14 and D-15 are both Proposed.
+
+  Still to do
+
+  - Full check of everything and the e2e tests. That includes docker compose 
+    down -v && docker compose up with the UI driven through the Vite proxy.
+  - The commit decision. The reviewer ran on the Phase 3 tree, which includes
+    the Phase 2 code.
+
+  I can start the full check and the e2e tests when you approve.
+
+✻ Brewed for 17m 39s · done 3:32 PM
+
+❯ i completed real api check output is:                                         
+  [redacted: user]@Mac smart-campaign-composer % make test-api 2>&1 | grep -E          
+  'first_delta|time=|calls=|PASS|FAIL|ok '                                      
+  --- PASS: TestAnthropicAPIErrorIsReturned (0.00s)                             
+      anthropic_api_test.go:61: calls=1 kind=rule text="Son 30 günde sepete     
+  ürün ekleyip sonra satın almayan ve şehri İstanbul olankullanıcılar"          
+      anthropic_api_test.go:82: calls=1 kind=unsupported text="Doğum günü       
+  bilgisi mevcut koşullarla ifade edilemez."                                    
+      anthropic_api_test.go:61: calls=1 kind=rule text="Son 30 günde sepete     
+  ürün ekleyip sonra satın almayan ve şehri İstanbul olankullanıcılar"          
+      anthropic_api_test.go:82: calls=1 kind=unsupported text="Doğum günü       
+  verisi mevcut kriterlerle ifade edilemiyor."                                  
+  --- PASS: TestAPISegmentSchemaAccepted (7.37s)                                
+      --- PASS: TestAPISegmentSchemaAccepted/claude-sonnet-5-5 (3.77s)          
+          --- PASS: TestAPISegmentSchemaAccepted/claude-sonnet-5-5/case_brief   
+  (2.15s)                                                                       
+          --- PASS:                                                             
+  TestAPISegmentSchemaAccepted/claude-sonnet-5-5/brief_outside_the_predicates   
+  (1.62s)                                                                       
+      --- PASS: TestAPISegmentSchemaAccepted/claude-opus-5-5 (3.60s)            
+          --- PASS: TestAPISegmentSchemaAccepted/claude-opus-5-5/case_brief     
+  (1.66s)                                                                       
+          --- PASS:                                                             
+  TestAPISegmentSchemaAccepted/claude-opus-5-5/brief_outside_the_predicates     
+  (1.94s)                                                                       
+      anthropic_api_test.go:148: calls=1 deltas=[73] first_delta=[2.222731709s] 
+  stops=[end_turn] field events=64 time=4.825211668s                            
+      anthropic_api_test.go:148: calls=1 deltas=[66] first_delta=[1.539308334s] 
+  stops=[end_turn] field events=57 time=4.822440669s                            
+  --- PASS: TestAPIContentStreamsTextDelta (9.65s)                              
+      --- PASS: TestAPIContentStreamsTextDelta/claude-sonnet-5-5 (4.83s)        
+      --- PASS: TestAPIContentStreamsTextDelta/claude-opus-5-5 (4.82s)          
+      anthropic_api_test.go:210: calls=1 deltas=[163]                           
+  first_delta=[2.914412251s] stops=[end_turn] fields streamed=12                
+  time=8.707678171s                                                             
+      anthropic_api_test.go:210: calls=1 deltas=[129]                           
+  first_delta=[7.171632253s] stops=[end_turn] fields streamed=12                
+  time=13.550996715s                                                            
+  --- PASS: TestAPIContentABStreamsTextDelta (22.26s)                           
+      --- PASS: TestAPIContentABStreamsTextDelta/claude-sonnet-5-5 (8.71s)      
+      --- PASS: TestAPIContentABStreamsTextDelta/claude-opus-5-5 (13.55s)       
+  PASS                                                                          
+  ok      github.com/ynskaydan/smart-campaign-composer/backend/internal/llm     
+    39.289s                                                                     
+  [redacted: user]@Mac smart-campaign-composer %                                       
+
+⏺ The real-API check passed. I fill in the placeholders in DECISIONS.md and the
+  README latency section.
+
+  Searched for 1 pattern, ran 1 shell command (ctrl+o to expand)
+
+⏺ I recorded your real-API output. Both models accepted the 12-field schema and
+  streamed it as text_delta, so the design stands.
+
+  ┌─────────────────────────────────────┬────────────┬──────────┐
+  │            Content call             │ Sonnet 5.5 │ Opus 5.5 │
+  ├─────────────────────────────────────┼────────────┼──────────┤
+  │ 2 sets (6 texts), first delta       │ 2.2 s      │ 1.5 s    │
+  ├─────────────────────────────────────┼────────────┼──────────┤
+  │ 2 sets (6 texts), full stream       │ 4.8 s      │ 4.8 s    │
+  ├─────────────────────────────────────┼────────────┼──────────┤
+  │ 4 sets (12 texts, A/B), first delta │ 2.9 s      │ 7.2 s    │
+  ├─────────────────────────────────────┼────────────┼──────────┤
+  │ 4 sets (12 texts, A/B), full stream │ 8.7 s      │ 13.6 s   │
+  └─────────────────────────────────────┴────────────┴──────────┘
+
+  Each run was one call with no repair and ended with end_turn. All 12 fields
+  streamed.
+
+  - DECISIONS.md:
+    - The 12-field row now says True, with the numbers and your run date
+      (2026-11-30).
+    - The older 6-field row is marked Superseded, because both languages are now
+      required.
+  - README "LLM latency": I added a table with the new numbers and a note. The
+    A/B call takes 8.7 s on Sonnet 5.5 and 13.6 s on Opus 5.5. If that is too
+    slow, D-15 already names one call per language as the next step.
+  - Not touched: docs/requirements-audit.md is yours, so I left it alone.
+
+  I did not re-run tests, since these were doc edits only. Nothing is committed.
+
+  Phase 2 and Phase 3 are done. The remaining work is the full check of
+  everything and the e2e tests: docker compose down -v && docker compose up,
+  then the UI through the Vite proxy. Should I start it?
+
+✻ Sautéed for 19s · done 3:46 PM
+
+❯ docs before continue:                                                         
+  - fill the latency: README, the D-14 and D-15 consequences and the            
+    last Verification log row. 12 fields: Sonnet 2.9 s first delta /            
+    8.7 s, Opus 7.2 s / 13.6 s. 3 fields: Sonnet 2.2 s / 4.8 s, Opus            
+    1.5 s / 4.8 s (check which log line is which model). add the                
+    decision: under the 90 s timeout, one call per language is not needed.      
+  - remove the two "Open question for the owner" lines. write it as a           
+    consequence: counts per variant and language come after approval.           
+  - the superseded row says only "Superseded by the 12-field row".              
+  - client_golang row: the owner confirmed v1.24.1 on 2026-11-28.               
+  - mark D-14 and D-15 Accepted.                                                
+    then the full check and the e2e run with the mock LLM override:             
+    docker compose down -v, up, drive every screen through the Vite proxy,      
+    including A/B tabs, both languages and a scheduled send. no new             
+    dependencies, the Playwright run stays outside the repo.                    
+    make test-race again. then commit: one commit for D-14, one for D-15        
+    if they split cleanly, else one commit.                                     
+
+⏺ I start with the doc edits. First I read the current text.
+
+  Searched for 1 pattern, ran 1 shell command (ctrl+o to expand)
+
+⏺ Docs are updated. Now the full stack. I check how the mock LLM is selected and
+  whether Playwright is available outside the repo.
+
+  Ran 3 shell commands (ctrl+o to expand)
+
+⏺ The .env may hold a real key, and I must not read it. I use a compose override
+  file outside the repo to force the mock LLM. Then I bring up a fresh stack
+  and install Playwright in the scratchpad.
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+⏺ The stack is up with the mock LLM. 4266 Turkish and 734 English users were
+  seeded. I check the Brief and Audience screens for selectors before I write
+  the Playwright script.
+
+  Ran 3 shell commands (ctrl+o to expand)
+
+⏺ The script's selector matched a second form (the token dialog). I fix the
+  selector and rerun.
+
+  Ran 2 shell commands · 1 failed (ctrl+o to expand)
+
+⏺ One failure, in the cancel scenario. I check the database first, to see
+  whether it is the app or my script reading the counts too early.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ The app is right: all 372 rows of campaign 4 are cancelled. My script read the
+  count before the next stream update. I fix the wait and rerun only that
+  scenario.
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+⏺ The UI flows pass. Now I verify what the mock provider actually received:
+  English text for en rows, and the variant B text.
+
+  Ran 2 shell commands (ctrl+o to expand)
+⏺ The provider data matches; the 12 flagged SMS rows are just the ones my script
+  edited by hand, so the marker check caught my own change. I'm glancing at two
+  screenshots for layout next. · summary
+
+  Read 1 file (ctrl+o to expand)
+
+⏺ The screen looks right. I tear down the e2e stack, run make test-race again,
+  and check the tree before the commit.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Everything passes, but the phases share files and git add -p isn't available,
+  so I'm making a single commit and leaving the untracked docs/plan/ out. 
+  · summary
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Phase 2 and Phase 3 are committed as 60bb314, one commit for D-14 and D-15.
+  The full check and the e2e run passed after the docs edits.
+
+  Docs
+
+  - Latency: the README, the D-14 and D-15 consequences, and the 12-field
+    Verification-log row have your numbers. I checked which log line is which
+    model by the sub-test times. Sonnet is 4.83 s and 8.71 s, and Opus is 4.82 s
+    and 13.55 s.
+  - Your "3 fields" label: that call is really 6 texts (2 sets: variant a in tr
+    and en), so I wrote it that way.
+  - 90 s timeout: I added the decision to D-15 and the README. The worst case is
+    3 calls of about 13.6 s, about 41 s, so one call per language is not
+    needed.
+  - Open questions and rows: both "Open question" lines are gone. Each is now a
+    consequence: counts per variant and per language come after approval. The
+    superseded row says only "Superseded by the 12-field row." The client_golang
+    row says you confirmed v1.24.1 on 2026-11-28.
+  - Status: D-14 and D-15 are Accepted.
+
+  Checks
+
+  - make test passes: Go, PostgreSQL and 109 Vitest tests.
+  - make test-race passes again.
+  - make lint passed after the last code change.
+  - E2E on a fresh stack (docker compose down -v, up, forced mock LLM,
+    Playwright through the Vite proxy):
+    - I forced the mock with a compose override file in the scratchpad. I did
+      not read .env.
+    - The flows covered the A/B tabs, both languages, send now, scheduled send
+      and cancel.
+    - The run found no app bugs and no console errors. My script had two
+      selector or timing mistakes, which I fixed.
+    - A/B send now: all 372 rows were sent, none failed. The split was 89 SMS,
+      94 email for A and 100 SMS, 89 email for B, as shown on the live screen.
+      The language bars showed 23 SMS, 29 email in English and 166 SMS, 154
+      email in Turkish.
+    - Scheduled send: every row stayed pending with 0 sent until the time. Then
+      all rows were sent.
+    - Cancel: 372 rows were cancelled before the time.
+    - At the mock provider: all 372 messages carry the right language and
+      variant. Empty first names gave "Customer" or "Müşterimiz" by language.
+    - Live updates: the live screen updated 7 times through the proxy.
+  - The Playwright script and screenshots are in the scratchpad
+    ([redacted: local path]/scratchpad/e2e/). Nothing was
+    added to the repo.
+
+  Notes
+
+  - One commit: the phases share the same files, and git add -p is not available
+    here, so I could not split it cleanly.
+  - Reviewer: the security-reviewer agent ran on both phases with no BLOCK. I
+    fixed its WARN (per cent) afterwards and did not re-run the agent on that
+    one-line change.
+  - docs/plan/ is still untracked. Its status line still says "Plan. Not built."
+    That file is yours, so I did not touch it.
+  - The stack is down. docker compose up will seed fresh data. There is no
+    Claude attribution in the commit.
+
+✻ Cooked for 9m 26s · done 3:58 PM
+
+❯ /export                                                                       
+  ⎿  Conversation copied to clipboard

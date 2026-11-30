@@ -470,3 +470,36 @@ What the build did:
 
 
 
+
+---
+
+## 13b-bonus-ab-multi-language-content.txt
+
+I built the two bonus items that session 13a left open: A/B variants (D-14)
+and content in the language of the user (D-15). Phase 2 first, a stop for my
+review, then phase 3, then a full check and an end-to-end run.
+
+My decisions:
+- Claude stopped after phase 2 and said what it had not done. I run
+  `make test-api` myself. The 12-field schema streams on both models in one
+  call (Sonnet 5.5 8.7 s, Opus 5.5 13.6 s). One call per language is not
+  needed: the worst case with 2 repairs is about 41 s, and the timeout is 90 s.
+- Before the e2e run I asked for doc fixes: latency numbers, open questions
+  turned into consequences, D-14 and D-15 marked Accepted. Claude pointed out
+  that my "3 fields" call has 6 texts.
+- D-14 and D-15 share the same files, so Claude made one commit.
+
+What the build did:
+- D-14: content moved to the table `campaign_contents`. A fixed SQL
+  expression (md5 of campaign id and user id) gives the variant, a fixed
+  50/50. A missing set blocks the approval with `missing_set`.
+- D-15: `users.language` and `deliveries.lang`. Both languages are always
+  required. English accepts `30%` and `30 percent`. The fallback name depends
+  on the language. The seed gives about 15 percent of users `en`.
+- Security reviews: 0 BLOCK. Phase 2 had 2 WARN, phase 3 had 1 WARN. Claude
+  fixed all three.
+- E2E with the mock LLM through the Vite proxy, with Playwright outside the
+  repo and without reading `.env`: A/B send (372 rows, 0 failed), scheduled
+  send, cancel. The messages at the mock provider matched the language, the
+  variant and the fallback names. Two failures were mistakes in Claude's own
+  script, not in the app.
