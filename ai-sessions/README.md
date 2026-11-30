@@ -468,11 +468,6 @@ What the build did:
 - Claude added the new invariant to `CLAUDE.md` only after I asked.
 
 
-
-
-
----
-
 ## 13b-bonus-ab-multi-language-content.txt
 
 I built the two bonus items that session 13a left open: A/B variants (D-14)
@@ -504,8 +499,6 @@ What the build did:
   variant and the fallback names. Two failures were mistakes in Claude's own
   script, not in the app.
 
-
----
 
 ## 13c-campaign-list.txt
 
@@ -542,9 +535,6 @@ recipient in the approval test, and the route read before `hashchange`). It
 stated the cause and fixed the tests, not the code. I did not click through
 the list in a browser. Unit tests cover the row clicks.
 
-
----
-
 ## 13d-ui-ux-improvement.txt
 
 I asked for a UX review first, then a UI refresh. Frontend only, no API change,
@@ -563,8 +553,6 @@ My decisions:
   said it had written no such test. I told it to add the test and to fix the
   code if the test failed.
 
-
----
 
 ## 14-final-audit-and-readme-changes.txt
 
@@ -594,7 +582,40 @@ What I decided:
 - The `make test-api` run is mine. Claude recorded it as an owner run and did
   not claim to have seen the output.
 
----
+
+## 15-fix-to-reaper.txt
+
+I closed the last D-02 "Known limitation": a row whose result write always
+fails looped through the reaper forever, and the campaign never completed. I
+gave Claude a short spec. It did the work. I checked the output.
+
+What I decided:
+- **The spec.** `deliveries.reap_count`. At `reap_count + 1 >= REAP_LIMIT`
+  (default 5) the reaper sets `failed` with `last_error = 'reap_limit'`. A
+  cancelled campaign still ends as `cancelled`. `lease_version` always
+  increments. `attempts` and `deadline_at` do not change.
+- **The counter.** `deliveries_total{result="failed"}` counts only rows the
+  reaper sets to `failed` (`RETURNING`).
+
+What Claude did:
+- Migration, query, config, worker wiring, `make generate`. Four PostgreSQL
+  tests that I asked for. Two more that I did not ask for: a config test and a
+  worker test that counts `failed` once.
+- **A test failed on the first run.** Cause: Claude's expectation was wrong.
+  The reaper does not change `attempts`. Claude fixed the test, not the code,
+  and said why.
+- It showed me the new D-02 text before the commit. It added one paragraph that
+  I did not ask for: a healthy row that loses its lease 5 times also fails. I
+  kept it.
+- `make test` and `make test-race` passed. The `security-reviewer` gave 0 BLOCK
+  and 2 WARN:
+  - The `failed` counter can miss a row if the worker crashes after the commit.
+    The dashboard still counts from `GROUP BY status`. I accepted this.
+  - The provider may have accepted the message before the row failed. I wrote
+    this limitation in the README myself.
+- No `make test-api`. Two commits: my earlier changes first, then the reap
+  limit.
+
 
 ## chat-session-with-claude.pdf
 
