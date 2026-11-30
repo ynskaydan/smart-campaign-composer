@@ -20,6 +20,84 @@ A marketer writes a campaign brief. Claude suggests the audience and the SMS and
 | `mockprovider` | Mock SMS and email provider with seeded faults. Own database. No shared tables (D-07). |
 | `frontend` | Vue 3 + Vite + TypeScript + Pinia. |
 
+### Component diagram
+
+```mermaid
+flowchart LR
+    FE["frontend<br/>Vue 3 + Vite"]
+    API["api<br/>:8080"]
+    W["worker<br/>:8082 metrics"]
+    DB[("app db<br/>PostgreSQL")]
+    MP["mockprovider<br/>:8081"]
+    MPDB[("mockprovider db<br/>own database")]
+    CL["Claude API"]
+
+    FE -- "HTTP/JSON + SSE<br/>/api/* via Vite proxy<br/>Bearer token" --> API
+    API -- "HTTPS<br/>Messages API<br/>rule: single call<br/>content: streaming" --> CL
+    API -- "SQL (pgx)" --> DB
+    W -- "SQL (pgx)<br/>claim, fenced update" --> DB
+    W -- "HTTP/JSON<br/>POST /v1/sms, /v1/email<br/>Idempotency-Key" --> MP
+    MP -- "SQL" --> MPDB
+```
+
+The `api` and the `worker` do not call each other. They share only the app database (D-02). The mock LLM replaces the Claude API when no key is set (D-09). The `mockprovider` shares no tables with the app (D-07).
+
+### Sequence diagram
+
+```mermaid
+sequenceDiagram
+    actor M as Marketer
+    participant FE as frontend
+    participant API as api
+    participant CL as Claude API
+    participant DB as app db
+    participant W as worker
+    participant MP as mockprovider
+
+    M->>FE: brief
+    FE->>API: POST /api/segments/generate
+    API->>CL: Messages API (rule schema)
+    CL-->>API: rule JSON
+    Note over API: validator, then compiler. Placeholders only (D-03)
+    API-->>FE: rule + rule text from the tree
+    FE->>API: POST /api/segments/preview
+    API->>DB: audience counts (consent filter added)
+    API-->>FE: counts per channel + warning codes
+    FE->>API: POST /api/campaigns
+    FE->>API: POST /api/campaigns/{id}/content/generate
+    API->>CL: Messages API (streaming)
+    CL-->>API: text deltas
+    API-->>FE: SSE events, then done (repair loop max 2)
+    M->>FE: edit, approve
+    FE->>API: POST /api/campaigns/{id}/approve (version, expected counts)
+    rect rgb(235, 245, 255)
+    Note over API,DB: one transaction
+    API->>DB: CreateRows (idempotency key is a generated column)
+    API->>DB: insert approval, status = approved (version check)
+    Note over API,DB: count mismatch: 409 and rollback (D-06)
+    end
+    API-->>FE: approved
+    FE->>API: GET /api/campaigns/{id}/stream
+    loop each row due
+        W->>DB: claim (lease_version + 1)
+        W->>MP: POST /v1/sms or /v1/email<br/>Idempotency-Key c{id}:u{user}:{channel}
+        alt 200
+            MP-->>W: provider message id
+            W->>DB: fenced update: sent (WHERE lease_version)
+        else 5xx or timeout
+            MP-->>W: error
+            W->>DB: schedule retry, same key (backoff, 15 min budget)
+        else 429
+            MP-->>W: Retry-After
+            W->>DB: requeue, channel pauses
+        end
+    end
+    loop each 1 s
+        API->>DB: GROUP BY status
+        API-->>FE: SSE event: stats
+    end
+```
+
 Go packages (D-11): `segment` and `content` are pure. They define their own interfaces. `llm` is the only package that imports the Anthropic SDK. `delivery` does not import `llm`. `httpapi` holds all handlers. See `CLAUDE.md` for the folder map.
 
 ### Data flow
