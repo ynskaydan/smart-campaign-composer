@@ -192,7 +192,7 @@ field, with validation, repair and needs_review.
 
 A docs-only session. I asked a separate Claude chat to review DECISIONS.md
 and CLAUDE.md, and I studied the decisions there. That chat is listed under
-"Other AI tools" below.
+`chat-session-with-claude.pdf` at the end of this file.
 
 - **What the review found.** A doc line claimed a test confirmed the schema,
   but the test never ran against the live API. The "seed is static" reason
@@ -594,4 +594,26 @@ What I decided:
 - The `make test-api` run is mine. Claude recorded it as an owner run and did
   not claim to have seen the output.
 
+---
 
+## chat-session-with-claude.pdf
+
+This is not a Claude Code export. It is a PDF of a separate Claude chat. Note: I couldn't export with claude.ai share link. I
+made no decision there. I made the decisions in Claude Code. I used the chat
+for four things:
+
+- **Learning.** I asked for the ideas behind the decisions: dual write and the
+  transactional outbox, lease and fencing token, Go interfaces and project
+  layout, supply chain cooldown, the limits of the race detector, and the A/B
+  split design.
+- **External review of DECISIONS.md.** Two rounds. The findings are B1–B8 and
+  N1–N5. For example: EventSource cannot send Authorization (B1), the fact
+  check did not compare with the brief (B2), the advisory lock has the same
+  zombie problem as a lease (B3), and the live API was not verified (N1). I
+  accepted most findings. I did not accept all of them:
+  - N2: I kept `content_source` per campaign and wrote the reason.
+  - N4: I moved the D-05 cleanup to the final docs step.
+- **Prompt drafts for Claude Code.** The docs-only fix commit, the requirements
+  audit, the compose timing, the UX screenshot review and the A/B change. I cut
+  the audit prompt to a short checklist.
+- **Questions about the case.** Quick answers about what `docs/case.md` asks.
