@@ -503,3 +503,41 @@ What the build did:
   send, cancel. The messages at the mock provider matched the language, the
   variant and the fallback names. Two failures were mistakes in Claude's own
   script, not in the app.
+
+
+---
+
+## 13c-campaign-list.txt
+
+I asked for two things in plan mode: a reload check of every route, and a
+campaign list (the latest 50, newest first, no filter, no search, no paging).
+
+My decisions:
+- Claude found that `#/c/:id/content` is not a route. I kept it as it is.
+- `scheduled_at` in the list is the value of the approval row. A campaign
+  that was never approved shows no time.
+- I did the reload check myself in the browser. The `#/c/:id` screens kept
+  their state. The brief and audience steps lost everything, because the
+  draft lived only in Pinia. I asked for a fix in the same commit: keep the
+  draft in sessionStorage, restore it on load, clear it when the campaign row
+  is created.
+- The runtime check used the mock LLM, because my `.env` holds a real key.
+  Claude used an override file with an empty `ANTHROPIC_API_KEY`, did not read
+  `.env`, and checked `/readyz` (`mock_llm: true`) before any call.
+
+What the build did:
+- `GET /api/campaigns` behind the bearer token, one fixed SQL query with a
+  120 character brief preview. The list screen is linked from the header. A
+  draft or needs_review row opens content. An approved or cancelled row opens
+  live.
+- The draft store checks the shape and the version on restore. Bad data gives
+  an empty draft. The approval warnings are not stored. The brief screen saves
+  typed text only while no rule exists, so the brief and the rule stay a pair.
+- Tests: handler, auth, PostgreSQL (50 rows, rune cut, `scheduled_at`), the
+  list screen and the draft restore.
+- The reviewer gave 0 BLOCK, 0 WARN and 3 INFO. One commit.
+
+What Claude got wrong: two test failures were mistakes in its own tests (no
+recipient in the approval test, and the route read before `hashchange`). It
+stated the cause and fixed the tests, not the code. I did not click through
+the list in a browser. Unit tests cover the row clicks.
