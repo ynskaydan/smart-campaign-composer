@@ -562,3 +562,36 @@ My decisions:
   asked for "an old preview response never overwrites a newer one" and Claude
   said it had written no such test. I told it to add the test and to fix the
   code if the test failed.
+
+
+---
+
+## 14-final-audit-and-readme-changes.txt
+
+Two tasks, then a second round of fixes. final requirement audit
+
+What the session did:
+- Two Mermaid diagrams in the README architecture section (components with the
+  protocol on each arrow, and the approval-to-dashboard sequence). Claude
+  checked routes, ports and header names in the code. I committed docs only.
+- Requirements audit 2, report only. It ran on a fresh clone of main in a
+  separate compose project, no `.env`, mock LLM. It ran `make test`,
+  `make test-race`, `make lint` and the other make targets. It ran a live API
+  flow: the mock error markers, parallel approve, two tabs, scheduled send,
+  A/B and both languages. It also read SSE through the Vite proxy. Each gap
+  of audit 1 got a status with evidence. The output is
+  `docs/requirements-audit-2.md`.
+- My fixes after the report: doc references, two missing tests (email subject
+  with `{{first_name}}` against the longest-name budget at generation and at
+  approval, and a bad `ANTHROPIC_MODEL` stops startup), the `make test-api`
+  run as my own record, and the CI race fix. Code and audit went in two
+  commits.
+
+What I decided:
+- I did not give the CI result at first. The audit marked CI as not verified.
+  After the fix I gave the result, but Claude found no fix commit in the
+  history and left the hash open.
+- The `make test-api` run is mine. Claude recorded it as an owner run and did
+  not claim to have seen the output.
+
+
